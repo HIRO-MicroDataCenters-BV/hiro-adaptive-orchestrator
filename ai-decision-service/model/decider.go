@@ -30,6 +30,8 @@ func New(cfg Config, scorerCfg scorer.Config, log *slog.Logger) (PlacementDecide
 		return nil, nil // model off, the scorer answers
 	case ProviderKev:
 		return NewKevDecider(cfg, scorerCfg, log), nil
+	case ProviderOpenAICompatible:
+		return NewOpenAICompatibleDecider(cfg, scorerCfg, log), nil
 	default:
 		return nil, fmt.Errorf("unknown model provider %q", cfg.Provider)
 	}

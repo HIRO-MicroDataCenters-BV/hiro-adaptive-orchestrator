@@ -12,8 +12,8 @@ For each one it can ask a **model**: Kev, an LLM or any other intelligence. Mode
 | Your model | What you change | How |
 |---|---|---|
 | Kev, at any version or address | Settings only | [2. Switch a model](#2-switch-a-model) |
-| An LLM with an OpenAI-style API: OpenAI, Gemini, Mistral, Groq, vLLM, Ollama… | Settings only, through the built-in `openai-compatible` adapter *(next step, not built yet)* | [2. Switch a model](#2-switch-a-model) |
-| Claude, Bedrock or Vertex through their own APIs | Settings only, with a gateway such as LiteLLM in front, then as the row above *(next step)* | [2. Switch a model](#2-switch-a-model) |
+| An LLM with an OpenAI-style API: OpenAI, Gemini, Mistral, Groq, vLLM, Ollama… | Settings only, through the built-in `openai-compatible` adapter (placement; rebalance is the next step) | [2. Switch a model](#2-switch-a-model) |
+| Claude, Bedrock or Vertex through their own APIs | Settings only, with a gateway such as LiteLLM in front, then as the row above | [2. Switch a model](#2-switch-a-model) |
 | A model with its own, non-OpenAI API, like Kev's | One adapter file, which is rare | [3. Add a model with its own API](#3-add-a-model-with-its-own-api-rare) |
 
 Nothing else changes for any model. The operator, the request, the safety check, the fallback answer and the decision log are shared.
@@ -47,7 +47,19 @@ For a model that already has an adapter (see [6. Current adapters](#6-current-ad
 | API key for a hosted model; empty means none (below) | `AI_DECISION_SERVICE_MODEL_API_KEY` | `AI_DECISION_SERVICE_REBALANCE_MODEL_API_KEY` |
 | Give up after this, and use the fallback | `AI_DECISION_SERVICE_MODEL_TIMEOUT` (5s) | `AI_DECISION_SERVICE_REBALANCE_MODEL_TIMEOUT` (30s) |
 
+Example values:
+
+| Model | `PROVIDER` | `BASE_URL` | `PATH` | `NAME` |
+|---|---|---|---|---|
+| Kev | `kev` | `http://<address>:8009` | `/v1/systemone` | `kev-latest` |
+| Ollama, vLLM… | `openai-compatible` | `http://<address>:11434` | `/v1/chat/completions` | e.g. `qwen3:8b` |
+| A hosted LLM, e.g. OpenAI | `openai-compatible` | `https://api.openai.com` | `/v1/chat/completions` | Your model, plus an API key |
+
+An `openai-compatible` model must support `response_format` with a `json_schema`, which providers call structured outputs, so its reply always has the shape the service reads.
+
 Keep each timeout below the operator's limit for that call, so the fallback can still answer in time: `DECISION_AGENT_TIMEOUT` (8s) for placement, `REBALANCE_DECISION_TIMEOUT` (60s) for rebalance.
+
+Placement asks the model once per pod, one pod at a time, so a model that takes 2s adds 2s to every pod's scheduling.
 
 **The address** is the model's URL as seen from inside the cluster:
 
@@ -287,5 +299,5 @@ The code: `placementAnswer` and `checkPlacementAnswer` in `server/server.go`; `A
 | Flow | Provider | Adapter | Details |
 |---|---|---|---|
 | Placement | `kev` | `model/kev_model.go` | [kev_model.md](../ai-decision-service/model/kev_model.md): settings, how it works, accuracy, gaps, next steps |
-| Placement and rebalance | `openai-compatible` | *Next step, not built yet* | Any LLM with an OpenAI-style API, settings only |
+| Placement | `openai-compatible` | `model/openai_model.go` | Any LLM with an OpenAI-style API, settings only ([2. Switch a model](#2-switch-a-model)). It sends each candidate's usage with the pod placed, zone, app pods and energy as JSON. Rebalance is the next step. |
 | Rebalance, today | none | | The rules answer |

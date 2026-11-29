@@ -231,8 +231,7 @@ func TestDecidePlacement(t *testing.T) {
 func TestDecidePlacementErrors(t *testing.T) {
 	worker := nodeStat("sample-worker", 4000, 200, 8<<30, 1<<30, 1, true)
 	worker2 := nodeStat("sample-worker2", 8000, 1000, 16<<30, 2<<30, 0, true)
-	nonCandidate := nodeStat("sample-worker3", 4000, 0, 8<<30, 0, 0, false)
-	// A good reply, so the down, slow and no-candidate cases can only fail for their own reason.
+	// A good reply, so the down and slow cases can only fail for their own reason.
 	validReply := `{"answers":{"placement":{"choice":"sample-worker","confidence":0.9,` +
 		`"probabilities":{"sample-worker":0.6,"sample-worker2":0.4}}}}`
 	missingProbability := `{"answers":{"placement":{"choice":"sample-worker","confidence":0.9,` +
@@ -285,12 +284,6 @@ func TestDecidePlacementErrors(t *testing.T) {
 			body:    validReply,
 			delay:   200 * time.Millisecond,
 			timeout: 50 * time.Millisecond,
-		},
-		{
-			name:   "no candidates",
-			req:    kevTestRequest(nonCandidate),
-			status: http.StatusOK,
-			body:   validReply,
 		},
 	}
 	for _, c := range cases {

@@ -68,10 +68,6 @@ func NewKevDecider(cfg Config, scorerCfg scorer.Config, log *slog.Logger) *KevDe
 func (kd *KevDecider) DecidePlacement(ctx context.Context,
 	req placement.DecisionRequest) (placement.DecisionResponse, error) {
 	kevReq := buildKevRequest(req, kd.cfg.ModelName, kd.scorerCfg)
-	if len(kevReq.Questions[kevQuestionID].Criteria) == 0 {
-		return placement.DecisionResponse{},
-			fmt.Errorf("(requestId=%s) no candidate nodes to ask Kev about", req.RequestID)
-	}
 	kd.log.Debug("Sent request to Kev", "requestId", req.RequestID,
 		"kevRequest", kevReq)
 

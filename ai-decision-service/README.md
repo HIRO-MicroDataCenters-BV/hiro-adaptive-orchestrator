@@ -45,6 +45,7 @@ The log also records the scorer's answer beside the model's, so the two can be c
 | Provider | Adapter | Details |
 |---|---|---|
 | `kev` | `model/kev_model.go` | [model/kev_model.md](model/kev_model.md): wiring, how it works, accuracy, gaps, next steps |
+| `openai-compatible` | `model/openai_model.go` | Any OpenAI-style LLM: [settings and example values](../docs/decision-models.md#2-switch-a-model) |
 
 **Using, switching or adding a model** (Kev, an LLM or any other): see [What changes for a new model](../docs/decision-models.md#what-changes-for-a-new-model). Kev and any OpenAI-style LLM need settings only; only a model with its own API needs an adapter.
 

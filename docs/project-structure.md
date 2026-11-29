@@ -66,12 +66,13 @@ ai-decision-service/                   # Separate Go module (own go.mod); decide
     config.go                          # Scorer defaults + Validate
     scorer.go                          # Packed / Balanced / Spread node scoring (pure, deterministic)
     scorer_test.go                     # Table tests + benchmark
-  model/                               # Decision models, one adapter per model (see docs/decision-models.md)
+  model/                               # Decision models, one adapter per API, not per model (see docs/decision-models.md)
     decider.go                         # Placement/RebalanceDecider interfaces + one factory per flow (provider → adapter)
     config.go                          # Model defaults + Validate
     http.go                            # postJSON: the one HTTP call every adapter makes (JSON, API key, status)
     kev_model.go                       # Kev adapter (System One API)
     kev_model.md                       # Kev wiring, how it works, accuracy, gaps, next steps
+    openai_model.go                    # openai-compatible adapter: any OpenAI-style LLM, settings only
   Dockerfile                           # Build context: repo root
   go.mod                               # Imports the root module's pkg/placement contract (replace => ../)
 config/

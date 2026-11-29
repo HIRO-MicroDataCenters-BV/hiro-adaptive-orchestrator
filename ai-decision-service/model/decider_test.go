@@ -99,6 +99,12 @@ func TestNew(t *testing.T) {
 		t.Errorf("expected d to be of type *KevDecider, got %T", d)
 	}
 
+	// openai-compatible: a *OpenAICompatibleDecider
+	d, err = New(Config{Provider: ProviderOpenAICompatible, Timeout: DefaultTimeout}, scorer.DefaultConfig(), discardLog)
+	if _, ok := d.(*OpenAICompatibleDecider); !ok || err != nil {
+		t.Errorf("expected a *OpenAICompatibleDecider and no error, got %T, %v", d, err)
+	}
+
 	// unknown provider
 	_, err = New(Config{Provider: "unknown"}, scorer.DefaultConfig(), discardLog)
 	if err == nil {
