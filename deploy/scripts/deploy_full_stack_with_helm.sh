@@ -393,6 +393,7 @@ deploy_stack() {
   fi
 
   if [ "$USE_AI_DECISION_SERVICE" = "true" ]; then
+    # Each model setting is passed only when it is set, so an empty one never overrides values.yaml.
     ai_ds_args="\
       --set aiDecisionService.enable=true \
       --set aiDecisionService.image.repository=${AI_DS_REPO} \
@@ -400,14 +401,14 @@ deploy_stack() {
       --set aiDecisionService.image.pullPolicy=IfNotPresent \
       --set aiDecisionService.serviceName=${AI_DS_SERVICE_NAME} \
       --set aiDecisionService.port=${AI_DS_PORT} \
-      --set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_PROVIDER=${AI_DECISION_SERVICE_MODEL_PROVIDER} \
-      --set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_BASE_URL=${AI_DECISION_SERVICE_MODEL_BASE_URL} \
-      --set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_PATH=${AI_DECISION_SERVICE_MODEL_PATH} \
-      --set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_NAME=${AI_DECISION_SERVICE_MODEL_NAME} \
-      --set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER=${AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER} \
-      --set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL=${AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL} \
-      --set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_PATH=${AI_DECISION_SERVICE_REBALANCE_MODEL_PATH} \
-      --set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_NAME=${AI_DECISION_SERVICE_REBALANCE_MODEL_NAME}"
+      ${AI_DECISION_SERVICE_MODEL_PROVIDER:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_PROVIDER=${AI_DECISION_SERVICE_MODEL_PROVIDER}} \
+      ${AI_DECISION_SERVICE_MODEL_BASE_URL:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_BASE_URL=${AI_DECISION_SERVICE_MODEL_BASE_URL}} \
+      ${AI_DECISION_SERVICE_MODEL_PATH:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_PATH=${AI_DECISION_SERVICE_MODEL_PATH}} \
+      ${AI_DECISION_SERVICE_MODEL_NAME:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_NAME=${AI_DECISION_SERVICE_MODEL_NAME}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER=${AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL=${AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_PATH:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_PATH=${AI_DECISION_SERVICE_REBALANCE_MODEL_PATH}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_NAME:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_NAME=${AI_DECISION_SERVICE_REBALANCE_MODEL_NAME}}"
   else
     ai_ds_args="--set aiDecisionService.enable=false"
   fi
