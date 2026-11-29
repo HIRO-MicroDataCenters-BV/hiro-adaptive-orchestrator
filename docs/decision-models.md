@@ -12,7 +12,7 @@ For each one it can ask a **model**: Kev, an LLM or any other intelligence. Mode
 | Your model | What you change | How |
 |---|---|---|
 | Kev, at any version or address | Settings only | [2. Switch a model](#2-switch-a-model) |
-| An LLM with an OpenAI-style API: OpenAI, Gemini, Mistral, Groq, vLLM, Ollama… | Settings only, through the built-in `openai-compatible` adapter (placement; rebalance is the next step) | [2. Switch a model](#2-switch-a-model) |
+| An LLM with an OpenAI-style API: OpenAI, Gemini, Mistral, Groq, vLLM, Ollama… | Settings only, through the built-in `openai-compatible` adapter | [2. Switch a model](#2-switch-a-model) |
 | Claude, Bedrock or Vertex through their own APIs | Settings only, with a gateway such as LiteLLM in front, then as the row above | [2. Switch a model](#2-switch-a-model) |
 | A model with its own, non-OpenAI API, like Kev's | One adapter file, which is rare | [3. Add a model with its own API](#3-add-a-model-with-its-own-api-rare) |
 
@@ -103,6 +103,8 @@ deploy/scripts/deploy_full_stack_with_helm.sh
 ```
 
 To **turn it off**, set the provider to `""`. A wrong or missing setting stops the service at startup with a clear error.
+
+For rebalance, first set `spec.rebalancing.dryRun: true` on the profile, so the operator only reports what the model would do.
 
 **Check that it works.** Every decision writes one log line with `decidedBy`:
 
@@ -299,5 +301,4 @@ The code: `placementAnswer` and `checkPlacementAnswer` in `server/server.go`; `A
 | Flow | Provider | Adapter | Details |
 |---|---|---|---|
 | Placement | `kev` | `model/kev_model.go` | [kev_model.md](../ai-decision-service/model/kev_model.md): settings, how it works, accuracy, gaps, next steps |
-| Placement | `openai-compatible` | `model/openai_model.go` | Any LLM with an OpenAI-style API, settings only ([2. Switch a model](#2-switch-a-model)). It sends each candidate's usage with the pod placed, zone, app pods and energy as JSON. Rebalance is the next step. |
-| Rebalance, today | none | | The rules answer |
+| Placement and rebalance | `openai-compatible` | `model/openai_model.go` | Any LLM with an OpenAI-style API, settings only ([2. Switch a model](#2-switch-a-model)). Placement: it sends each candidate's usage with the pod placed, zone, app pods and energy as JSON. Rebalance: it sends the whole request, plus what the gates block right now. |

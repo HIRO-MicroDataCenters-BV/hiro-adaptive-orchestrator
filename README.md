@@ -197,7 +197,7 @@ graph TB
 - **Multi-dimensional resource awareness** — CPU, Memory, GPU, Energy
 - **Energy-aware orchestration** — optional integration with an `EnergyAwareOrchestration` CRD
 - **Dynamic rebalancing** — trigger-based (energy threshold, CPU/memory threshold, node failure, scheduled); hybrid periodic + event-driven detection feeding a decision lifecycle state machine — see [internal/rebalance/README.md](internal/rebalance/README.md)
-- **AI decisions with a replaceable model** — the AI Decision Service asks a model (Kev today, any LLM later) for placement and rebalance, checks every answer, and falls back to code; switching models is config only — see [docs/decision-models.md](docs/decision-models.md)
+- **AI decisions with a replaceable model** — the AI Decision Service asks a model (Kev or any OpenAI-style LLM) for placement and rebalance, checks every answer, and falls back to code; switching models is config only — see [docs/decision-models.md](docs/decision-models.md)
 - **Custom scheduler plugin** — `HIROScore` runs as a separate `hiro-scheduler` binary; pods opt in via `schedulerName: hiro-scheduler`
 - **Pod scheduler webhook** — `MutatingAdmissionWebhook` auto-sets `spec.schedulerName: hiro-scheduler` on pods governed by an `OrchestrationProfile`; TLS provisioned automatically by cert-manager; enabled with `DEPLOY_SCHEDULER_PLUGIN=true`
 - **Scheduler extender support** — for managed clusters where a custom scheduler pod cannot be deployed; uses ClusterIP for reliable reachability from `hostNetwork` kube-scheduler

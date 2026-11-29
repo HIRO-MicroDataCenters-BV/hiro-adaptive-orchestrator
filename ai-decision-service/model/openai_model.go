@@ -5,12 +5,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/ai-decision-service/rebalance"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/ai-decision-service/scorer"
+	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
 )
 
@@ -27,6 +32,20 @@ Score every candidate from 0 to 100; the best node gets the highest score.
 - Spread: keep this app's pods apart. Prefer fewer of this app's pods in the node's zone, then fewer on the node, ` +
 	`then the less busy node.
 A node with unknown usage may still be chosen, but it is less certain.`
+
+// openAIRebalanceInstructions tells any LLM how to review a running app; the whole request comes as JSON.
+const openAIRebalanceInstructions = `You decide whether to change a running Kubernetes app, and how.
+You get the whole request as JSON. Answer with one action:
+- NoOp: change nothing. Right whenever nothing clearly needs to change.
+- Move: move podName, a pod in rebalanceContext.currentPlacements, to targetNode,
+  a node in nodeStats with candidate true and condition Ready "True".
+- AdjustReplicas: set targetReplicas, within rebalanceContext.workload.minReplicas..maxReplicas.
+- AdjustResources: set targetCpu and/or targetMemory (e.g. "500m", "512Mi") for containerName.
+Leave the fields the action doesn't use empty ("" or 0).
+A pod on a node whose Ready isn't "True" must move first, when a healthy node can take it.
+improvement: the expected gain, from 0 to 100.
+The operator ignores a change below rebalanceContext.workload.improvementThreshold.
+reason: one short sentence.`
 
 // chatRequest is an OpenAI-style chat completions request; only the fields used here.
 type chatRequest struct {
@@ -102,43 +121,66 @@ func NewOpenAICompatibleDecider(cfg Config, scorerCfg scorer.Config, log *slog.L
 func (d *OpenAICompatibleDecider) DecidePlacement(ctx context.Context,
 	req placement.DecisionRequest) (placement.DecisionResponse, error) {
 	facts := buildLLMPlacementFacts(req, d.scorerCfg)
-	factsJSON, err := json.Marshal(facts)
-	if err != nil {
-		return placement.DecisionResponse{}, fmt.Errorf("(requestId=%s) failed to encode the facts: %w", req.RequestID, err)
-	}
 	names := make([]string, 0, len(facts.Nodes))
 	for _, node := range facts.Nodes {
 		names = append(names, node.Name)
 	}
-	chatReq := chatRequest{
-		Model: d.cfg.ModelName,
-		Messages: []chatMessage{
-			{Role: "system", Content: openAIPlacementInstructions},
-			{Role: "user", Content: string(factsJSON)},
-		},
-		ResponseFormat: chatResponseFormat{Type: "json_schema",
-			JSONSchema: chatJSONSchema{Name: "placement", Strict: true, Schema: placementReplySchema(names)}},
-	}
-	d.log.Debug("Sent request to the model", "requestId", req.RequestID, "chatRequest", chatReq)
-
-	var chatResp chatResponse
-	err = postJSON(ctx, d.httpClient, d.cfg.BaseURL+d.cfg.Path, d.cfg.APIKey, chatReq, &chatResp)
-	if err != nil {
-		return placement.DecisionResponse{}, fmt.Errorf("(requestId=%s) model call failed: %w", req.RequestID, err)
-	}
-	if len(chatResp.Choices) == 0 {
-		return placement.DecisionResponse{}, fmt.Errorf("(requestId=%s) the model's reply has no choices", req.RequestID)
-	}
-	content := chatResp.Choices[0].Message.Content
-	d.log.Debug("Received answer from the model", "requestId", req.RequestID, "content", content)
-
 	var answer placement.DecisionResponse // the reply shape uses its JSON names, so it decodes straight in
-	if err := json.Unmarshal([]byte(content), &answer); err != nil {
-		return placement.DecisionResponse{},
-			fmt.Errorf("(requestId=%s) the model's answer is not the JSON asked for: %w", req.RequestID, err)
+	err := d.chat(ctx, req.RequestID, openAIPlacementInstructions, facts,
+		"placement", placementReplySchema(names), &answer)
+	if err != nil {
+		return placement.DecisionResponse{}, err
 	}
 	answer.Reason = facts.Strategy + ": " + answer.Reason
 	return answer, nil
+}
+
+// DecideRebalance asks the LLM for one action on the whole request, telling it what the gates block right now.
+func (d *OpenAICompatibleDecider) DecideRebalance(ctx context.Context, req placement.DecisionRequest,
+	assessment rebalance.Assessment) (placement.RebalanceDecisionResponse, error) {
+	instructions := openAIRebalanceInstructions
+	if blocked := assessment.Blocked(); len(blocked) > 0 {
+		instructions += "\nBlocked right now:\n- " + strings.Join(blocked, "\n- ")
+	}
+	var answer placement.RebalanceDecisionResponse // the reply shape uses its JSON names, so it decodes straight in
+	err := d.chat(ctx, req.RequestID, instructions, req, "rebalance", rebalanceReplySchema(), &answer)
+	if err != nil {
+		return placement.RebalanceDecisionResponse{}, err
+	}
+	return answer, nil
+}
+
+// chat sends instructions and facts (as JSON) to the LLM, and decodes its reply, which must follow schema, into answer.
+func (d *OpenAICompatibleDecider) chat(ctx context.Context, requestID, instructions string, facts any,
+	schemaName string, schema map[string]any, answer any) error {
+	factsJSON, err := json.Marshal(facts)
+	if err != nil {
+		return fmt.Errorf("(requestId=%s) failed to encode the facts: %w", requestID, err)
+	}
+	chatReq := chatRequest{
+		Model: d.cfg.ModelName,
+		Messages: []chatMessage{
+			{Role: "system", Content: instructions},
+			{Role: "user", Content: string(factsJSON)},
+		},
+		ResponseFormat: chatResponseFormat{Type: "json_schema",
+			JSONSchema: chatJSONSchema{Name: schemaName, Strict: true, Schema: schema}},
+	}
+	d.log.Debug("Sent request to the model", "requestId", requestID, "chatRequest", chatReq)
+
+	var chatResp chatResponse
+	if err := postJSON(ctx, d.httpClient, d.cfg.BaseURL+d.cfg.Path, d.cfg.APIKey, chatReq, &chatResp); err != nil {
+		return fmt.Errorf("(requestId=%s) model call failed: %w", requestID, err)
+	}
+	if len(chatResp.Choices) == 0 {
+		return fmt.Errorf("(requestId=%s) the model's reply has no choices", requestID)
+	}
+	content := chatResp.Choices[0].Message.Content
+	d.log.Debug("Received answer from the model", "requestId", requestID, "content", content)
+	if err := json.Unmarshal([]byte(content), answer); err != nil {
+		return fmt.Errorf("(requestId=%s) the model's answer is not the JSON asked for: %w", requestID, err)
+	}
+	return nil
 }
 
 // buildLLMPlacementFacts describes each candidate with the pod placed, using the same numbers as the scorer.
@@ -195,5 +237,34 @@ func placementReplySchema(candidates []string) map[string]any {
 			"nodeScores": map[string]any{"type": "array", "items": nodeScore},
 			"reason":     map[string]any{"type": "string"},
 		},
+	}
+}
+
+// rebalanceReplySchema is the JSON shape of one rebalance action; Defer, Reject and Escalate are left out,
+// since a Defer counts toward escalation.
+func rebalanceReplySchema() map[string]any {
+	text := map[string]any{"type": "string"}
+	number := map[string]any{"type": "number"}
+	properties := map[string]any{
+		"action": map[string]any{"type": "string", "enum": []orchestrationv1alpha1.RebalanceAction{
+			orchestrationv1alpha1.RebalanceActionNoOp,
+			orchestrationv1alpha1.RebalanceActionMove,
+			orchestrationv1alpha1.RebalanceActionAdjustReplicas,
+			orchestrationv1alpha1.RebalanceActionAdjustResources,
+		}},
+		"podName":        text,
+		"targetNode":     text,
+		"targetReplicas": map[string]any{"type": "integer"},
+		"containerName":  text,
+		"targetCpu":      text,
+		"targetMemory":   text,
+		"improvement":    number,
+		"reason":         text,
+	}
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             slices.Sorted(maps.Keys(properties)), // strict mode needs every field listed
+		"properties":           properties,
 	}
 }

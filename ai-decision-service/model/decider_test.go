@@ -119,6 +119,13 @@ func TestNewRebalance(t *testing.T) {
 		t.Errorf("model off: got %v, %v, want nil, nil", d, err)
 	}
 
+	// openai-compatible: a *OpenAICompatibleDecider
+	d, err = NewRebalance(Config{Provider: ProviderOpenAICompatible, Timeout: DefaultRebalanceTimeout},
+		scorer.DefaultConfig(), discardLog)
+	if _, ok := d.(*OpenAICompatibleDecider); !ok || err != nil {
+		t.Errorf("expected a *OpenAICompatibleDecider and no error, got %T, %v", d, err)
+	}
+
 	// a provider without a rebalance adapter
 	if _, err := NewRebalance(Config{Provider: "unknown"}, scorer.DefaultConfig(), discardLog); err == nil {
 		t.Error("unknown provider: got no error, want one")
