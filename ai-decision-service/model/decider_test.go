@@ -119,6 +119,13 @@ func TestNewRebalance(t *testing.T) {
 		t.Errorf("model off: got %v, %v, want nil, nil", d, err)
 	}
 
+	// kev: a *KevDecider
+	d, err = NewRebalance(Config{Provider: ProviderKev, Timeout: DefaultRebalanceTimeout},
+		scorer.DefaultConfig(), discardLog)
+	if _, ok := d.(*KevDecider); !ok || err != nil {
+		t.Errorf("expected a *KevDecider and no error, got %T, %v", d, err)
+	}
+
 	// openai-compatible: a *OpenAICompatibleDecider
 	d, err = NewRebalance(Config{Provider: ProviderOpenAICompatible, Timeout: DefaultRebalanceTimeout},
 		scorer.DefaultConfig(), discardLog)

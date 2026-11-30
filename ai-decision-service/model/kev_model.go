@@ -19,13 +19,12 @@ const ProviderKev = "kev"
 const (
 	kevQuestionID         = "placement"
 	kevQuestionTypeChoice = "choice"
-	// kevQuestionTypeNoul   = "noul"
-	// kevQuestionTypeScore  = "score"
+	kevQuestionTypeNoul   = "noul" // a yes/no question; Kev answers with p(yes)
 )
 
 // kevRequest represents the request sent to Kev, including the current state, model, and questions.
 type kevRequest struct {
-	State     string                 `json:"state"`
+	State     any                    `json:"state"` // a sentence for placement, a JSON object for rebalance
 	Model     string                 `json:"model"`
 	Questions map[string]kevQuestion `json:"questions"`
 }
@@ -42,11 +41,12 @@ type kevResponse struct {
 	Answers map[string]kevAnswer `json:"answers"`
 }
 
-// kevAnswer is Kev's answer to one choice question.
+// kevAnswer is Kev's answer to one question.
 type kevAnswer struct {
 	Choice        string             `json:"choice"`
 	Confidence    float64            `json:"confidence"`
 	Probabilities map[string]float64 `json:"probabilities"`
+	Noul          float64            `json:"noul"` // p(yes), for a noul question
 }
 
 // KevDecider asks Kev, through its System One API, where to place a pod.

@@ -111,7 +111,7 @@ Every setting has a default (`server/config.go`) and an env var:
 | `AI_DECISION_SERVICE_MODEL_API_KEY` | `""` | Key for a hosted model, sent as a bearer token; empty = no key. In the chart it comes from a Secret (`aiDecisionService.modelApiKeySecret`), never from `aiDecisionService.config` |
 | `AI_DECISION_SERVICE_MODEL_REASONING_EFFORT` | `""` | `openai-compatible` only: sent as `reasoning_effort` when set, e.g. `none` so a thinking LLM answers in time; empty = not sent |
 | `AI_DECISION_SERVICE_MODEL_TIMEOUT` | `5s` | Gives up on the model after this; the scorer answers instead. Keep it under the operator's `DECISION_AGENT_TIMEOUT` (8s) |
-| `AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER` | `""` | Rebalance model: `""` = off (the rules answer), `openai-compatible` = any OpenAI-style LLM. See [docs/decision-models.md](../docs/decision-models.md) |
+| `AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER` | `""` | Rebalance model: `""` = off (the rules answer), `kev` = Kev (System One API), `openai-compatible` = any OpenAI-style LLM. See [docs/decision-models.md](../docs/decision-models.md) |
 | `AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL` | `""` | Rebalance model's address; the full URL is base URL + path. Required with a provider |
 | `AI_DECISION_SERVICE_REBALANCE_MODEL_PATH` | `""` | Rebalance model's API path. Required with a provider |
 | `AI_DECISION_SERVICE_REBALANCE_MODEL_NAME` | `""` | Rebalance model name sent with each request. Required with a provider |

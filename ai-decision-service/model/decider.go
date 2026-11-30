@@ -43,6 +43,8 @@ func NewRebalance(cfg Config, scorerCfg scorer.Config, log *slog.Logger) (Rebala
 	switch cfg.Provider {
 	case "":
 		return nil, nil // model off, the rules answer
+	case ProviderKev:
+		return NewKevDecider(cfg, scorerCfg, log), nil
 	case ProviderOpenAICompatible:
 		return NewOpenAICompatibleDecider(cfg, scorerCfg, log), nil
 	default:
