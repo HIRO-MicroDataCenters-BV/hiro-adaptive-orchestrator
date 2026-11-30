@@ -187,3 +187,21 @@ func TestOpenAIDecideRebalance(t *testing.T) {
 		})
 	}
 }
+
+func TestChatSendsReasoningEffortOnlyWhenSet(t *testing.T) {
+	// empty: the field is left out of the JSON, so an API that rejects it never sees it
+	if body, _ := json.Marshal(chatRequest{}); strings.Contains(string(body), "reasoning_effort") {
+		t.Errorf("an empty reasoning effort was sent: %s", body)
+	}
+	// set: it reaches the model
+	srv := fakeOpenAI(t, chatReply(`{"nodeScores":[],"reason":""}`), func(sent chatRequest) {
+		if sent.ReasoningEffort != "none" {
+			t.Errorf("got reasoning_effort %q, want %q", sent.ReasoningEffort, "none")
+		}
+	})
+	decider := openAITestDecider(srv.URL)
+	decider.cfg.ReasoningEffort = "none"
+	if _, err := decider.DecidePlacement(context.Background(), kevTestRequest()); err != nil {
+		t.Fatalf("unexpected error: %v", err) // also proves the call happened, so the check above ran
+	}
+}

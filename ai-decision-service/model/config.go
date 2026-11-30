@@ -13,6 +13,8 @@ const (
 	DefaultModelName = ""
 	DefaultAPIKey    = ""              // empty = no key, as for a model running in the cluster or on your machine
 	DefaultTimeout   = 5 * time.Second // must stay under the operator's DECISION_AGENT_TIMEOUT (8s)
+	// empty = not sent, since some APIs reject it; "none" turns thinking off (openai-compatible only)
+	DefaultReasoningEffort = ""
 	// one review asks about every pod; must stay under the operator's REBALANCE_DECISION_TIMEOUT (60s)
 	DefaultRebalanceTimeout = 30 * time.Second
 )
@@ -25,17 +27,20 @@ type Config struct {
 	ModelName string
 	APIKey    string `json:"-"` // kept out of the startup log, which prints the config as JSON
 	Timeout   time.Duration
+	// ReasoningEffort is sent as reasoning_effort when set, e.g. "none" so a thinking LLM answers in time.
+	ReasoningEffort string
 }
 
 // DefaultConfig returns the default configuration for the model.
 func DefaultConfig() Config {
 	return Config{
-		Provider:  DefaultProvider,
-		BaseURL:   DefaultBaseURL,
-		Path:      DefaultPath,
-		ModelName: DefaultModelName,
-		APIKey:    DefaultAPIKey,
-		Timeout:   DefaultTimeout,
+		Provider:        DefaultProvider,
+		BaseURL:         DefaultBaseURL,
+		Path:            DefaultPath,
+		ModelName:       DefaultModelName,
+		APIKey:          DefaultAPIKey,
+		Timeout:         DefaultTimeout,
+		ReasoningEffort: DefaultReasoningEffort,
 	}
 }
 

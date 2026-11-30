@@ -52,6 +52,8 @@ type chatRequest struct {
 	Model          string             `json:"model"`
 	Messages       []chatMessage      `json:"messages"`
 	ResponseFormat chatResponseFormat `json:"response_format"`
+	// left out when empty, since some APIs reject it
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type chatMessage struct {
@@ -165,6 +167,7 @@ func (d *OpenAICompatibleDecider) chat(ctx context.Context, requestID, instructi
 		},
 		ResponseFormat: chatResponseFormat{Type: "json_schema",
 			JSONSchema: chatJSONSchema{Name: schemaName, Strict: true, Schema: schema}},
+		ReasoningEffort: d.cfg.ReasoningEffort,
 	}
 	d.log.Debug("Sent request to the model", "requestId", requestID, "chatRequest", chatReq)
 

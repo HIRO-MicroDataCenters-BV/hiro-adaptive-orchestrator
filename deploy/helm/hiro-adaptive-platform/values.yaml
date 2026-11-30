@@ -356,11 +356,15 @@ aiDecisionService:
     # Models are off by default, so the chart works on any cluster. To turn one on, set its provider,
     # address, path and name; see docs/decision-models.md.
 
-    # Model for placement: provider "" = off (the scorer answers), "kev" = Kev's System One API.
+    # Model for placement: provider "" = off (the scorer answers), 
+    # "kev" = Kev's System One API,
+    # "openai-compatible" = any OpenAI-style LLM.
     AI_DECISION_SERVICE_MODEL_PROVIDER: ""
     AI_DECISION_SERVICE_MODEL_BASE_URL: ""
     AI_DECISION_SERVICE_MODEL_PATH: ""
     AI_DECISION_SERVICE_MODEL_NAME: ""
+    # openai-compatible only: "" = not sent; "none" turns a thinking LLM's thinking off, so it answers in time.
+    AI_DECISION_SERVICE_MODEL_REASONING_EFFORT: ""
     # Must stay under the operator's DECISION_AGENT_TIMEOUT, so the scorer can still answer in time.
     AI_DECISION_SERVICE_MODEL_TIMEOUT: 5000ms
 
@@ -370,6 +374,7 @@ aiDecisionService:
     AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL: ""
     AI_DECISION_SERVICE_REBALANCE_MODEL_PATH: ""
     AI_DECISION_SERVICE_REBALANCE_MODEL_NAME: ""
+    AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT: ""
     AI_DECISION_SERVICE_REBALANCE_MODEL_TIMEOUT: 30s
 
     # Rebalance rules: EAO data older than this is ignored.

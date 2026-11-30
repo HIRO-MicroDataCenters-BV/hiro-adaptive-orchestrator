@@ -45,6 +45,7 @@ For a model that already has an adapter (see [6. Current adapters](#6-current-ad
 | Its API path, added to the address | `AI_DECISION_SERVICE_MODEL_PATH` | `AI_DECISION_SERVICE_REBALANCE_MODEL_PATH` |
 | The model name sent with each call | `AI_DECISION_SERVICE_MODEL_NAME` | `AI_DECISION_SERVICE_REBALANCE_MODEL_NAME` |
 | API key for a hosted model; empty means none (below) | `AI_DECISION_SERVICE_MODEL_API_KEY` | `AI_DECISION_SERVICE_REBALANCE_MODEL_API_KEY` |
+| Turn a thinking LLM's thinking off, e.g. `none`; empty means not sent (openai-compatible only) | `AI_DECISION_SERVICE_MODEL_REASONING_EFFORT` | `AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT` |
 | Give up after this, and use the fallback | `AI_DECISION_SERVICE_MODEL_TIMEOUT` (5s) | `AI_DECISION_SERVICE_REBALANCE_MODEL_TIMEOUT` (30s) |
 
 Example values:
@@ -56,6 +57,8 @@ Example values:
 | A hosted LLM, e.g. OpenAI | `openai-compatible` | `https://api.openai.com` | `/v1/chat/completions` | Your model, plus an API key |
 
 An `openai-compatible` model must support `response_format` with a `json_schema`, which providers call structured outputs, so its reply always has the shape the service reads.
+
+A thinking LLM such as qwen3 can take 30–50 s per answer. Set `REASONING_EFFORT` to `none`: qwen3:8b on Ollama went from 36 s to 1.5 s. Leave it empty for a model that doesn't think, since some APIs reject the field.
 
 Keep each timeout below the operator's limit for that call, so the fallback can still answer in time: `DECISION_AGENT_TIMEOUT` (8s) for placement, `REBALANCE_DECISION_TIMEOUT` (60s) for rebalance.
 
@@ -128,7 +131,7 @@ Say the new model is called `example`:
 |---|---|---|
 | 1 | Write the adapter: build the question, call the model, read the reply | `ai-decision-service/model/example_model.go` (new) |
 | 2 | Register it: one `case` line per flow it serves | `ai-decision-service/model/decider.go` |
-| 3 | Add settings, only if the six in section 2 aren't enough | `model/config.go`, `cmd/main.go`, Helm values |
+| 3 | Add settings, only if the seven in section 2 aren't enough | `model/config.go`, `cmd/main.go`, Helm values |
 | 4 | Test it against a fake model server | `ai-decision-service/model/example_model_test.go` (new) |
 | 5 | Measure it, try it on Kind, then switch to it | — |
 | 6 | Document it, and add it to [6. Current adapters](#6-current-adapters) | `ai-decision-service/model/example_model.md` (new) |
@@ -186,7 +189,7 @@ func (d *ExampleDecider) DecideRebalance(ctx context.Context, req placement.Deci
 
 ### Step 3: add settings, only if needed
 
-For anything beyond the six settings in section 2, nothing is hard-coded:
+For anything beyond the seven settings in section 2, nothing is hard-coded:
 
 1. A field and a `Default…` const in `model/config.go`, checked in `Validate`.
 2. Read it in `cmd/main.go` → `envModelConfig`, so each flow gets it with its own prefix.
