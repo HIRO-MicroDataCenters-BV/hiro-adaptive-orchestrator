@@ -271,6 +271,12 @@ func TestRebalanceUsesModel(t *testing.T) {
 			wantCalls:     1,
 		},
 		{
+			name:          "the model has nothing to ask, so the rules decide and are named",
+			modelErr:      model.ErrNothingToAsk,
+			wantDecidedBy: placement.DecidedByRules,
+			wantCalls:     1,
+		},
+		{
 			name:          "cooldown with nothing down, so the model isn't asked",
 			body:          CooldownRebalanceBody,
 			modelAnswer:   move("p1", "node2"),

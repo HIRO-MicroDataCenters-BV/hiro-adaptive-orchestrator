@@ -174,6 +174,10 @@ func (s *AIDecisionService) rebalanceAnswer(ctx context.Context,
 	s.log.Info("Rules answer is in standby", "requestId", req.RequestID, "rulesAnswer", rulesAnswer)
 
 	modelAnswer, err := s.rebalanceDecider.DecideRebalance(ctx, req, assessment)
+	if errors.Is(err, model.ErrNothingToAsk) {
+		s.log.Info("Rebalance model had nothing to decide, the rules answered", "requestId", req.RequestID)
+		return rulesAnswer
+	}
 	if err == nil {
 		if why := assessment.Check(modelAnswer); why != "" {
 			err = errors.New(why)

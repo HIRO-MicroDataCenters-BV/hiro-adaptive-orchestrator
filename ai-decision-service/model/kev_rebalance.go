@@ -255,13 +255,13 @@ func resizeAnswer(pod placement.PodPlacement, resourceName string, improvement f
 }
 
 // DecideRebalance reviews each scheduled pod with Kev and sends the first voted answer that passes the check.
-// A pod on a down node needs no question: the rules' move is the answer.
+// With a pod on a down node, or nothing the gates allow to ask about, the rules decide.
 func (kd *KevDecider) DecideRebalance(ctx context.Context, req placement.DecisionRequest,
 	assessment rebalance.Assessment) (placement.RebalanceDecisionResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, kd.cfg.Timeout) // one deadline for the whole review, not per pod
 	defer cancel()
-	if rules := assessment.RulesAnswer(kd.scorerCfg); rules.Action == orchestrationv1alpha1.RebalanceActionMove {
-		return rules, nil
+	if assessment.RulesAnswer(kd.scorerCfg).Action == orchestrationv1alpha1.RebalanceActionMove {
+		return placement.RebalanceDecisionResponse{}, ErrNothingToAsk // Kev has no question for a down node
 	}
 
 	// 1. Which fixes the gates allow, by checking a sample answer of each kind, so no gate logic is copied here.
@@ -301,6 +301,9 @@ func (kd *KevDecider) DecideRebalance(ctx context.Context, req placement.Decisio
 		}
 		review.yes = yes
 		reviews = append(reviews, review)
+	}
+	if len(reviews) == 0 {
+		return placement.RebalanceDecisionResponse{}, ErrNothingToAsk
 	}
 
 	// 3. The first voted answer the gates allow.

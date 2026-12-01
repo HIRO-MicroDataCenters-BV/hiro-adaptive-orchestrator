@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"reflect"
@@ -203,21 +204,22 @@ func TestKevDecideRebalance(t *testing.T) {
 	const (
 		scale = orchestrationv1alpha1.RebalanceActionAdjustReplicas
 		noOp  = orchestrationv1alpha1.RebalanceActionNoOp
-		move  = orchestrationv1alpha1.RebalanceActionMove
 	)
 
 	cases := []struct {
-		name       string
-		firstReady string // web-1's node's Ready condition
-		reply      string
-		want       *placement.RebalanceDecisionResponse // only the fields compared; nil means an error is wanted
+		name        string
+		firstReady  string // web-1's node's Ready condition
+		unscheduled bool   // both pods wait for a node, so there's nothing to ask about
+		reply       string
+		want        *placement.RebalanceDecisionResponse // only the fields compared; nil means an error is wanted
+		wantErr     error                                // the known error wanted; nil with want nil means Kev's own
 	}{
-		{"cpu short on every pod: the HPA count, 2 pods at 180% of 80% is 5", "True", cpuShort,
-			&placement.RebalanceDecisionResponse{Action: scale, TargetReplicas: 5}},
-		{"every answer no: no change", "True", allNo, &placement.RebalanceDecisionResponse{Action: noOp}},
-		{"a pod on a down node: the rules move it without asking Kev", "False", kevDown,
-			&placement.RebalanceDecisionResponse{Action: move, PodName: "web-1", TargetNode: "sample-worker2"}},
-		{"Kev down: an error, so the server falls back", "True", kevDown, nil},
+		{"cpu short on every pod: the HPA count, 2 pods at 180% of 80% is 5", "True", false, cpuShort,
+			&placement.RebalanceDecisionResponse{Action: scale, TargetReplicas: 5}, nil},
+		{"every answer no: no change", "True", false, allNo, &placement.RebalanceDecisionResponse{Action: noOp}, nil},
+		{"a pod on a down node: the rules decide, Kev isn't asked", "False", false, kevDown, nil, ErrNothingToAsk},
+		{"no pod scheduled: nothing to ask, the rules decide", "True", true, kevDown, nil, ErrNothingToAsk},
+		{"Kev down: an error, so the server falls back", "True", false, kevDown, nil, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -225,11 +227,15 @@ func TestKevDecideRebalance(t *testing.T) {
 			if c.reply == kevDown {
 				srv.Close()
 			}
+			web1Node, web2Node := "sample-worker", "sample-worker2"
+			if c.unscheduled {
+				web1Node, web2Node = "", ""
+			}
 			req := placement.DecisionRequest{
 				RequestID: "test-decision",
 				NodeStats: []placement.NodeStat{node("sample-worker", c.firstReady), node("sample-worker2", "True")},
 				RebalanceContext: &placement.RebalanceContext{
-					CurrentPlacements: []placement.PodPlacement{pod("web-1", "sample-worker"), pod("web-2", "sample-worker2")},
+					CurrentPlacements: []placement.PodPlacement{pod("web-1", web1Node), pod("web-2", web2Node)},
 					Workload: &placement.RebalanceWorkload{
 						Replicas: 2, MinReplicas: 1, MaxReplicas: 10, ImprovementThreshold: 20,
 					},
@@ -238,6 +244,12 @@ func TestKevDecideRebalance(t *testing.T) {
 			assessment := rebalance.Assess(req, time.Now(), rebalance.DefaultConfig())
 
 			got, err := kevTestDecider(srv.URL, kevTestTimeout).DecideRebalance(context.Background(), req, assessment)
+			if c.wantErr != nil {
+				if !errors.Is(err, c.wantErr) {
+					t.Errorf("got error %v, want %v", err, c.wantErr)
+				}
+				return
+			}
 			if c.want == nil {
 				if err == nil || !strings.Contains(err.Error(), "test-decision") {
 					t.Errorf("got error %v, want one naming the request", err)

@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -22,6 +23,9 @@ type RebalanceDecider interface {
 	DecideRebalance(ctx context.Context, request placement.DecisionRequest,
 		assessment rebalance.Assessment) (placement.RebalanceDecisionResponse, error)
 }
+
+// ErrNothingToAsk is a RebalanceDecider's way to say it has nothing to add, so the rules decide and are named for it.
+var ErrNothingToAsk = errors.New("nothing for the model to decide")
 
 // New returns the decider for cfg.Provider, or nil when the model is off; each provider's const lives in its adapter.
 func New(cfg Config, scorerCfg scorer.Config, log *slog.Logger) (PlacementDecider, error) {
