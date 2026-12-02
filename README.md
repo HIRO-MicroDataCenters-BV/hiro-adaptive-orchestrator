@@ -60,7 +60,7 @@ graph LR
 
 ## 🚀 <u>Quick Start</u>
 
-Needs Go, Docker, kubectl, Helm, and Kind on your machine — see [Prerequisites](#prerequisites)
+Needs Go, Docker, kubectl, Helm, helmfile, and Kind on your machine — see [Prerequisites](#prerequisites)
 for versions. No Kubernetes cluster required up front; step 1 creates a local Kind one.
 
 **1. Deploy.** Installs the operator, webhook, scheduler, and AI Decision Service as one Helm release
@@ -111,8 +111,10 @@ deploy/scripts/deploy_full_stack_with_helm.sh destroy   # the whole Kind cluster
 
 ### Beyond the defaults
 
-For a real cluster (not Kind), deploy the same umbrella chart at `deploy/helm/hiro-adaptive-platform`
-with `make helm-platform-deploy` instead of step 1.
+For a real cluster (not Kind), first install the prerequisites it doesn't already have, each as its
+own release, from [deploy/helm/prerequisites/helmfile.yaml](deploy/helm/prerequisites/helmfile.yaml)
+(`helmfile -f deploy/helm/prerequisites/helmfile.yaml -l name=<release> sync`). Then deploy the same
+umbrella chart at `deploy/helm/hiro-adaptive-platform` with `make helm-platform-deploy` instead of step 1.
 
 Every parameter has a sane default and can be overridden via environment variables:
 
@@ -120,7 +122,7 @@ Every parameter has a sane default and can be overridden via environment variabl
 KIND_CLUSTER_NAME=my-cluster deploy/scripts/deploy_full_stack_with_helm.sh deploy
 
 SCHEDULER_MODE=extender    deploy/scripts/deploy_full_stack_with_helm.sh deploy   # patch kube-scheduler instead
-DEPLOY_PROMETHEUS=true     deploy/scripts/deploy_full_stack_with_helm.sh deploy   # bundle Prometheus and scrape hiro_*
+DEPLOY_PROMETHEUS=true     deploy/scripts/deploy_full_stack_with_helm.sh deploy   # Prometheus as its own release, scraping hiro_*
 OTLP_ENDPOINT=alloy:4317   deploy/scripts/deploy_full_stack_with_helm.sh deploy   # export traces
 USE_MOCK_AGENT=true USE_AI_DECISION_SERVICE=false \
                            deploy/scripts/deploy_full_stack_with_helm.sh deploy   # the mock agent instead of the AI Decision Service
@@ -213,7 +215,7 @@ graph TB
 
 ```mermaid
 flowchart LR
-    Tools["Go, Docker, kubectl,<br/>Kustomize, Helm, kubebuilder"] --> Cluster["Reachable k8s cluster<br/>v1.29+, ~/.kube/config"]
+    Tools["Go, Docker, kubectl,<br/>Kustomize, Helm, helmfile, kubebuilder"] --> Cluster["Reachable k8s cluster<br/>v1.29+, ~/.kube/config"]
 ```
 
 | Tool        | Minimum version | Purpose                    |
@@ -223,6 +225,7 @@ flowchart LR
 | kubectl     | v1.29+          | Interact with cluster      |
 | Kustomize   | v5.8+           | Deploy via manifests       |
 | Helm        | v3+             | Deploy via Helm chart      |
+| helmfile    | v1+             | Install cluster prerequisites |
 | Kind        | any recent      | Local / E2E testing        |
 | kubebuilder | v4              | Scaffold / code generation |
 

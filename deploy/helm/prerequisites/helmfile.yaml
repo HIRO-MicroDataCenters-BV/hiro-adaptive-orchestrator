@@ -5,6 +5,8 @@
 #   order   installed before or after the platform release
 #   switch  the env var that turns it on in that script
 repositories:
+  - name: jetstack
+    url: https://charts.jetstack.io
   - name: prometheus-community
     url: https://prometheus-community.github.io/helm-charts
   - name: metrics-server
@@ -15,6 +17,14 @@ helmDefaults:
   timeout: 600 # seconds
 
 releases:
+  # Before the platform: its CRDs must exist before the platform's Issuer and Certificate.
+  - name: cert-manager
+    namespace: cert-manager
+    chart: jetstack/cert-manager
+    version: v1.21.3
+    values: [cert-manager.yaml]
+    labels: {order: before, switch: DEPLOY_CERT_MANAGER}
+
   # Before the platform: its CRDs must exist before the platform's ServiceMonitors.
   - name: monitoring
     namespace: monitoring
