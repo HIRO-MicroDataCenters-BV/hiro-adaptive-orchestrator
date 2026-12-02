@@ -19,6 +19,7 @@ package placementserver
 import (
 	"context"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -71,6 +72,9 @@ type DecisionContextBuilder struct {
 
 	// metricsClient reads live node and pod usage from metrics-server; nil leaves usage unknown.
 	metricsClient metricsv.Interface
+
+	// usage reads each container's usage over a window from Prometheus; its zero value is off.
+	usage UsageSource
 }
 
 // NewDecisionContextBuilder creates a new builder.
@@ -79,17 +83,20 @@ type DecisionContextBuilder struct {
 // profileIndexField:  the ProfileByAppRefIndex constant from op_index.go
 // eaoSettings:        how to find an app's EAO and read its decision
 // metricsClient:      metrics-server client for live usage; nil leaves usage unknown
+// usage:              Prometheus usage over a window; UsageSource{} leaves it off
 func NewDecisionContextBuilder(
 	c client.Client,
 	profileIndexField string,
 	eaoSettings EAOSettings,
 	metricsClient metricsv.Interface,
+	usage UsageSource,
 ) *DecisionContextBuilder {
 	return &DecisionContextBuilder{
 		client:            c,
 		profileIndexField: profileIndexField,
 		eaoSettings:       eaoSettings,
 		metricsClient:     metricsClient,
+		usage:             usage,
 	}
 }
 
@@ -380,6 +387,7 @@ func (b *DecisionContextBuilder) BuildRebalanceContext(
 	nodeStats := b.buildNodeStats(ctx, nodes, profile.Spec.ApplicationRef, nil, true)
 	nodeStats = append(nodeStats, b.nonCandidateNodeStats(ctx, pods, nodes, profile.Spec.ApplicationRef)...)
 
+	ns := profile.Spec.ApplicationRef.Namespace
 	req := &DecisionRequest{
 		RequestID:  decisionID,
 		Timestamp:  metav1.Now(),
@@ -387,13 +395,15 @@ func (b *DecisionContextBuilder) BuildRebalanceContext(
 		EAOProfile: eaoProfile,
 		NodeStats:  nodeStats,
 		RebalanceContext: &RebalanceContext{
-			Reason:            reason,
-			DecisionID:        decisionID,
-			CurrentPlacements: buildCurrentPlacements(pods, b.podUsed(ctx, profile.Spec.ApplicationRef.Namespace)),
-			RebalanceState:    facts.State,
-			Trigger:           facts.Trigger,
-			Workload:          facts.Workload,
-			PDB:               facts.PDB,
+			Reason:     reason,
+			DecisionID: decisionID,
+			CurrentPlacements: buildCurrentPlacements(pods, b.podUsed(ctx, ns), b.usage.podUsage(ctx, ns, pods),
+				time.Now().Add(-b.usage.Window)),
+			RebalanceState: facts.State,
+			Trigger:        facts.Trigger,
+			Workload:       facts.Workload,
+			PDB:            facts.PDB,
+			UsageWindow:    metav1.Duration{Duration: b.usage.Window},
 		},
 	}
 
@@ -476,14 +486,16 @@ func toleratesAll(ctx context.Context, taints []corev1.Taint, tolerations []core
 // PodPlacement — the full layout snapshot a rebalance decision needs,
 // unlike buildCurrentPlacement's single-pod use for initial placement.
 // used is live usage by pod and container name (podUsed); nil leaves usage unknown.
-func buildCurrentPlacements(pods []corev1.Pod, used map[string]map[string]corev1.ResourceList) []PodPlacement {
+// usage is usage over the window by pod and container (podUsage); an OOM kill counts only after since.
+func buildCurrentPlacements(pods []corev1.Pod, used map[string]map[string]corev1.ResourceList,
+	usage map[string]map[string]ContainerInfo, since time.Time) []PodPlacement {
 	placements := make([]PodPlacement, 0, len(pods))
 	for i := range pods {
 		placements = append(placements, PodPlacement{
 			PodName:    pods[i].Name,
 			NodeName:   pods[i].Spec.NodeName,
 			Phase:      string(pods[i].Status.Phase),
-			Containers: buildContainerInfo(pods[i].Spec.Containers, used[pods[i].Name]),
+			Containers: buildContainerInfo(&pods[i], used[pods[i].Name], usage[pods[i].Name], since),
 		})
 	}
 	return placements
@@ -492,23 +504,41 @@ func buildCurrentPlacements(pods []corev1.Pod, used map[string]map[string]corev1
 // buildContainerInfo maps a pod's containers into the wire-format shown to
 // the AI — see ContainerInfo's doc comment on why (AdjustResources needs to
 // name a specific container and see its current values).
-func buildContainerInfo(containers []corev1.Container, used map[string]corev1.ResourceList) []ContainerInfo {
-	if len(containers) == 0 {
+func buildContainerInfo(pod *corev1.Pod, used map[string]corev1.ResourceList,
+	usage map[string]ContainerInfo, since time.Time) []ContainerInfo {
+	if len(pod.Spec.Containers) == 0 {
 		return nil
 	}
-	infos := make([]ContainerInfo, 0, len(containers))
-	for _, c := range containers {
-		infos = append(infos, ContainerInfo{
-			Name:          c.Name,
-			CPURequest:    quantityString(c.Resources.Requests, corev1.ResourceCPU),
-			MemoryRequest: quantityString(c.Resources.Requests, corev1.ResourceMemory),
-			CPULimit:      quantityString(c.Resources.Limits, corev1.ResourceCPU),
-			MemoryLimit:   quantityString(c.Resources.Limits, corev1.ResourceMemory),
-			CPUUsed:       quantityString(used[c.Name], corev1.ResourceCPU),
-			MemoryUsed:    quantityString(used[c.Name], corev1.ResourceMemory),
-		})
+	infos := make([]ContainerInfo, 0, len(pod.Spec.Containers))
+	for _, c := range pod.Spec.Containers {
+		info := usage[c.Name] // only its Prometheus fields are set, all empty when unknown
+		info.Name = c.Name
+		info.CPURequest = quantityString(c.Resources.Requests, corev1.ResourceCPU)
+		info.MemoryRequest = quantityString(c.Resources.Requests, corev1.ResourceMemory)
+		info.CPULimit = quantityString(c.Resources.Limits, corev1.ResourceCPU)
+		info.MemoryLimit = quantityString(c.Resources.Limits, corev1.ResourceMemory)
+		info.CPUUsed = quantityString(used[c.Name], corev1.ResourceCPU)
+		info.MemoryUsed = quantityString(used[c.Name], corev1.ResourceMemory)
+		info.OOMKilled = oomKilledSince(pod.Status.ContainerStatuses, c.Name, since)
+		infos = append(infos, info)
 	}
 	return infos
+}
+
+// oomKilledSince reports whether the named container's latest termination was an OOM kill after since.
+func oomKilledSince(statuses []corev1.ContainerStatus, name string, since time.Time) bool {
+	for _, s := range statuses {
+		if s.Name != name {
+			continue
+		}
+		// State holds a termination not yet restarted; LastTerminationState the one before the current run.
+		for _, t := range []*corev1.ContainerStateTerminated{s.State.Terminated, s.LastTerminationState.Terminated} {
+			if t != nil && t.Reason == "OOMKilled" && t.FinishedAt.After(since) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // podUsed returns live usage by pod and container name in namespace; nil when metrics-server is unavailable.

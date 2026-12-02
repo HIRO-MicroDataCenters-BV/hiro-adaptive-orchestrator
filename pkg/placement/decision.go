@@ -109,6 +109,9 @@ type RebalanceContext struct {
 	// PDB is the PodDisruptionBudget covering the workload's pods; nil when
 	// none exists.
 	PDB *RebalancePDB `json:"pdb,omitempty"`
+
+	// UsageWindow is the span each container's CPUP95, MemoryMax, CPUThrottled and OOMKilled cover.
+	UsageWindow metav1.Duration `json:"usageWindow"`
 }
 
 // RebalanceState is the workload's past decisions plus its current cooldown and failure streak,
@@ -357,6 +360,14 @@ type ContainerInfo struct {
 	// CPUUsed and MemoryUsed are live usage from metrics-server; empty when unknown.
 	CPUUsed    string `json:"cpuUsed,omitempty"`
 	MemoryUsed string `json:"memoryUsed,omitempty"`
+
+	// Usage over RebalanceContext.UsageWindow from Prometheus; empty or nil when unknown.
+	CPUP95       string   `json:"cpuP95,omitempty"`
+	MemoryMax    string   `json:"memoryMax,omitempty"`
+	CPUThrottled *float64 `json:"cpuThrottled,omitempty"` // share of CPU periods throttled, 0–1
+
+	// OOMKilled is true when the container's last termination, inside UsageWindow, was an out-of-memory kill.
+	OOMKilled bool `json:"oomKilled"`
 }
 
 // RebalancingConfig carries the rebalancing configuration from the profile.

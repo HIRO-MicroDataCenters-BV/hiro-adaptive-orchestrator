@@ -71,6 +71,10 @@
 #   PREREQUISITES_HELMFILE  The helmfile listing those releases: chart, version,
 #                         repo, namespace, values (default:
 #                         deploy/helm/prerequisites/helmfile.yaml)
+#   PROMETHEUS_URL        Prometheus for each container's usage over a window in
+#                         rebalance requests. With DEPLOY_PROMETHEUS=true it's
+#                         filled in from the installed one; set it for your own,
+#                         e.g. http://prometheus-server.monitoring.svc (default: empty)
 #   OTLP_ENDPOINT         OTLP gRPC collector for traces, e.g.
 #                         alloy.observability.svc:4317. Empty disables tracing
 #                         entirely — nothing is exported       (default: empty)
@@ -137,6 +141,7 @@ DEPLOY_SAMPLES=${DEPLOY_SAMPLES:-true}
 DEPLOY_CERT_MANAGER=${DEPLOY_CERT_MANAGER:-false}
 DEPLOY_PROMETHEUS=${DEPLOY_PROMETHEUS:-false}
 DEPLOY_METRICS_SERVER=${DEPLOY_METRICS_SERVER:-true}
+PROMETHEUS_URL=${PROMETHEUS_URL:-}
 PREREQUISITES_HELMFILE=${PREREQUISITES_HELMFILE:-${REPO_ROOT}/deploy/helm/prerequisites/helmfile.yaml}
 OTLP_ENDPOINT=${OTLP_ENDPOINT:-}
 SCHEDULER_MODE=${SCHEDULER_MODE:-plugin}
@@ -385,7 +390,8 @@ deploy_stack() {
       --set hiro-operator.manager.image.tag=${OPERATOR_TAG} \
       --set hiro-operator.manager.image.pullPolicy=IfNotPresent \
       --set hiro-operator.metrics.port=${OPERATOR_METRICS_PORT} \
-      --set hiro-operator.prometheus.enabled=${DEPLOY_PROMETHEUS}"
+      --set hiro-operator.prometheus.enabled=${DEPLOY_PROMETHEUS} \
+      ${PROMETHEUS_URL:+--set-string hiro-operator.config.PROMETHEUS_URL=${PROMETHEUS_URL}}"
 
   # Settings are keys of one map, so a single --set changes one of them.
   if [ -n "$OTLP_ENDPOINT" ]; then
@@ -545,6 +551,26 @@ operator_sa_name() {
     -o jsonpath='{.items[0].spec.template.spec.serviceAccountName}' 2>/dev/null || true
 }
 
+# Fills PROMETHEUS_URL from the Prometheus just installed; the Prometheus Operator names its Service
+# prometheus-operated and creates it a few seconds after the release, hence the retries.
+resolve_prometheus_url() {
+  if [ -n "$PROMETHEUS_URL" ] || [ "$DEPLOY_PROMETHEUS" != "true" ]; then
+    return 0
+  fi
+  local found=""
+  for _ in $(seq 1 10); do
+    found=$(kubectl get svc -A --field-selector metadata.name=prometheus-operated -o jsonpath=\
+'{range .items[*]}http://{.metadata.name}.{.metadata.namespace}.svc:{.spec.ports[?(@.name=="web")].port}{"\n"}{end}')
+    [ -n "$found" ] && break
+    sleep 3
+  done
+  case "$found" in
+    "") echo "  WARNING: no prometheus-operated Service appeared; set PROMETHEUS_URL for usage history." ;;
+    *$'\n'*) echo "  WARNING: several Prometheus found; set PROMETHEUS_URL to one of:"; echo "$found" ;;
+    *) PROMETHEUS_URL="$found" ;;
+  esac
+}
+
 # Which ServiceAccount the chart should grant /metrics read access to. The
 # monitoring release's Prometheus grants itself, so nothing is needed there.
 resolve_metrics_reader() {
@@ -627,6 +653,11 @@ print_summary() {
     echo -e "\033[32m    Metrics server    : deployed  (live usage: kubectl top nodes)\033[0m"
   else
     echo -e "\033[33m    Metrics server    : not installed  (cluster's own, or usage left empty)\033[0m"
+  fi
+  if [ -n "$PROMETHEUS_URL" ]; then
+    echo -e "\033[32m    Usage history     : ${PROMETHEUS_URL}  (cpuP95, memoryMax, cpuThrottled per container)\033[0m"
+  else
+    echo -e "\033[33m    Usage history     : off  (set PROMETHEUS_URL, or DEPLOY_PROMETHEUS=true)\033[0m"
   fi
   if [ -n "$OTLP_ENDPOINT" ]; then
     echo -e "\033[32m    Tracing           : on  ($OTLP_ENDPOINT)\033[0m"
@@ -799,6 +830,7 @@ run_deploy() {
   load_images_into_kind
   resolve_metrics_reader
   deploy_prerequisites before
+  resolve_prometheus_url
   deploy_stack
   deploy_prerequisites after
   restart_built_images

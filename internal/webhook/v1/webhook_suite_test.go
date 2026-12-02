@@ -116,6 +116,7 @@ var _ = BeforeSuite(func() {
 		".spec.applicationRef.namespacedName",
 		placementserver.NewEAOSettings(schema.GroupVersionKind{}),
 		nil,
+		placementserver.UsageSource{},
 	)
 	err = SetupPodWebhookWithManager(mgr, contextBuilder, DefaultSchedulerName)
 	Expect(err).NotTo(HaveOccurred())

@@ -332,6 +332,10 @@ func main() {
 	//                             (optional, default "v1")
 	//   EAO_KIND                — Kind of EnergyAwareOrchestration CRD
 	//                             (optional, default "EnergyAwareOrchestration")
+	//   PROMETHEUS_URL          — Prometheus for each container's usage over a window in
+	//                             rebalance requests (optional, empty leaves it off)
+	//   REBALANCE_USAGE_WINDOW  — span of that usage and of the OOM kills counted (optional, default "24h")
+	//   PROMETHEUS_TIMEOUT      — limit on all usage queries of one request (optional, default "3s")
 	// -------------------------------------------------------------------------
 	decisionAgentURL := os.Getenv("DECISION_AGENT_URL")
 	if decisionAgentURL == "" {
@@ -457,11 +461,31 @@ func main() {
 		os.Exit(1)
 	}
 
+	// usageSource adds each container's usage over a window from Prometheus to rebalance requests.
+	// An empty PROMETHEUS_URL leaves it off; the window also bounds which OOM kills count.
+	usageWindow := parseDurationEnv("REBALANCE_USAGE_WINDOW")
+	if usageWindow <= 0 {
+		usageWindow = placementserver.DefaultUsageWindow
+	}
+	prometheusTimeout := parseDurationEnv("PROMETHEUS_TIMEOUT")
+	if prometheusTimeout <= 0 {
+		prometheusTimeout = placementserver.DefaultPrometheusTimeout
+	}
+	prometheusURL := os.Getenv("PROMETHEUS_URL")
+	usageSource, err := placementserver.NewUsageSource(prometheusURL, usageWindow, prometheusTimeout)
+	if err != nil {
+		setupLog.Error(err, "invalid PROMETHEUS_URL")
+		os.Exit(1)
+	}
+	setupLog.Info("Rebalance usage history configured",
+		"prometheusURL", prometheusURL, "window", usageWindow, "timeout", prometheusTimeout)
+
 	contextBuilder := placementserver.NewDecisionContextBuilder(
 		mgr.GetClient(),
 		controller.ProfileByAppRefIndex,
 		eaoSettings,
 		metricsClient,
+		usageSource,
 	)
 
 	// Register the pod scheduler MutatingAdmissionWebhook.

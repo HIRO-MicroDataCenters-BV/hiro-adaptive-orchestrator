@@ -63,6 +63,7 @@ always matches what was deployed:
 | `DEPLOY_PROMETHEUS` | `false` | Install kube-prometheus-stack as its own release, before the stack, and turn on both ServiceMonitors, so the `hiro_*` metrics are scraped rather than just exposed. Leave `false` if the cluster already has a Prometheus operator |
 | `DEPLOY_METRICS_SERVER` | `true` | Install metrics-server as its own release, after the stack, which gives the CPU/Memory triggers and each decision request live node and pod usage. Set `false` if the cluster already runs one |
 | `PREREQUISITES_HELMFILE` | `deploy/helm/prerequisites/helmfile.yaml` | The helmfile listing those releases: chart, version, repo, namespace, values |
+| `PROMETHEUS_URL` | *(empty)* | Prometheus for each container's usage over a window in rebalance requests. With `DEPLOY_PROMETHEUS=true` it's filled in from the installed one; set it to use your own |
 | `OTLP_ENDPOINT` | *(empty)* | OTLP gRPC collector for traces, e.g. `alloy.observability.svc:4317`. Empty disables tracing entirely |
 | `AI_DECISION_SERVICE_MODEL_*`, `AI_DECISION_SERVICE_REBALANCE_MODEL_*` (`PROVIDER`, `BASE_URL`, `PATH`, `NAME`, `REASONING_EFFORT`) | *(empty)* | The model for placement and for rebalance, passed to the AI Decision Service. An empty provider leaves that flow's model off. See [decision-models.md](decision-models.md#2-switch-a-model) |
 
@@ -311,6 +312,9 @@ Every parameter can be set as an environment variable before calling any deploy 
 | `REBALANCE_HISTORY_WINDOW` | `1h` | How long rebalance history is kept in profile status (Go duration) |
 | `REBALANCE_HISTORY_MAX_ENTRIES` | `20` | Max history entries kept per profile |
 | `REBALANCE_HISTORY_MESSAGE_MAX` | `200` | Max characters of a history entry's message |
+| `PROMETHEUS_URL` | *(empty)* | Prometheus that gives each container's `cpuP95`, `memoryMax` and `cpuThrottled` over the usage window in rebalance requests. Empty leaves it off; any Prometheus that scrapes the kubelet's cAdvisor works |
+| `REBALANCE_USAGE_WINDOW` | `24h` | Span of that usage, and of the OOM kills reported as `oomKilled` (Go duration) |
+| `PROMETHEUS_TIMEOUT` | `3s` | Limit on all usage queries of one request; Prometheus slow or down leaves the usage empty, never blocks the request |
 | `REBALANCE_DETECTION_INTERVAL` | `30s` | Periodic detection tick (Go duration) |
 | `REBALANCE_MIN_PENDING_POD_AGE` | `10s` | How long a pod the energy gate held must exist before it's retried (Go duration) |
 | `REBALANCE_DECISION_TIMEOUT` | `60s` | AI-consultation timeout (Go duration). It covers the model reviewing every pod, so size it for the largest app |
