@@ -1,0 +1,5 @@
+# metrics-server, installed as its own release by deploy/scripts/deploy_full_stack_with_helm.sh
+# (DEPLOY_METRICS_SERVER=true). Only what we change from the chart's defaults.
+args:
+  # Kind/minikube/k3d only: kubelet certs aren't trusted there.
+  - --kubelet-insecure-tls
