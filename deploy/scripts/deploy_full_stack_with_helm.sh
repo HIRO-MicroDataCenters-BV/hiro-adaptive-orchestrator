@@ -366,7 +366,13 @@ deploy_prerequisites() {
   [ -n "$selectors" ] || return 0
   step "Deploying the cluster prerequisites that go $1 the platform (helmfile)"
   # shellcheck disable=SC2086 # one word per selector
-  helmfile --file "$PREREQUISITES_HELMFILE" $selectors --allow-no-matching-release sync
+  if ! helmfile --file "$PREREQUISITES_HELMFILE" $selectors --allow-no-matching-release sync; then
+    echo "A cluster prerequisite failed. If the error says \"exists and cannot be imported\", the cluster already has it;" >&2
+    echo "the error names its owner. Another install: set its DEPLOY_* to false to use that one." >&2
+    echo "Owner ${HELM_PLATFORM_RELEASE}: a leftover from this repo's old bundled chart; take it over once with" >&2
+    echo "  helmfile --file ${PREREQUISITES_HELMFILE} --selector name=<release> sync --take-ownership" >&2
+    exit 1
+  fi
 }
 
 # Installs the whole platform in one helm run; the chart derives the rest (PlacementServer URL, webhook cert).
