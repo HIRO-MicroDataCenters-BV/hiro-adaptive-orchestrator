@@ -231,7 +231,7 @@ flowchart LR
 
 A running Kubernetes cluster (v1.29+) with `~/.kube/config` pointing to it is required for deployment.
 
-Some paths need more — cert-manager for the scheduler webhook's TLS, a reachable Decision Agent (the AI Decision Service is deployed by default). The recommended Helm path handles both automatically; see [docs/deployment.md](docs/deployment.md) for what each other path needs.
+Some paths need more — cert-manager for the scheduler webhook's TLS on the shell-script and Kustomize paths, a reachable Decision Agent (the AI Decision Service is deployed by default). The recommended Helm path needs neither: the chart makes the webhook certificate itself, and the [cluster prerequisites](deploy/helm/hiro-adaptive-platform/README.md#cluster-prerequisites) are their own releases. See [docs/deployment.md](docs/deployment.md) for what each other path needs.
 
 ---
 

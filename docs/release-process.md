@@ -57,7 +57,7 @@ This runs the exact same `release.yml` pipeline as an automatic release — only
 
 `deploy.yml` needs the `TARGET_KUBECONFIG` repo secret (base64-encoded kubeconfig). See the header comment in [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) for the full list of secrets/variables it reads (namespace, release name, scheduler mode, webhook/cert-manager toggles, etc.).
 
-Before deploying, it checks the target cluster against the `prerequisites.*` toggles: it fails outright if `WEBHOOK_TLS_MODE=certManager` but cert-manager isn't installed on the cluster (the default, `helm`, generates the webhook certificate in-chart and needs nothing installed), and warns (without blocking) if metrics-server or Prometheus are missing, since those only degrade rebalance pressure triggers or metrics scraping respectively.
+Before deploying, it checks the target cluster for the [cluster prerequisites](../deploy/helm/hiro-adaptive-platform/README.md#cluster-prerequisites), which the chart doesn't install. It fails outright if a retired `PREREQ_*` variable is still `true` (the upgrade would remove that bundled copy), or if `WEBHOOK_TLS_MODE=certManager` but cert-manager isn't installed on the cluster (the default, `helm`, generates the webhook certificate in-chart and needs nothing installed), and warns (without blocking) if metrics-server or Prometheus are missing, since those only degrade rebalance pressure triggers or metrics scraping respectively.
 
 To redeploy a past version without rebuilding anything: **Actions → Deploy to Target Cluster → Run workflow**, supplying the version tag.
 

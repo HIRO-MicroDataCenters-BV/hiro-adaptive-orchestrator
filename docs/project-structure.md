@@ -125,8 +125,9 @@ deploy/                                # Everything deployment — see deploy/RE
     ai_decision_service.yaml           # In-cluster AI Decision Service (Deployment + Service)
   helm/
     hiro-adaptive-platform/            # Umbrella chart: operator (dist/chart subchart) + webhook +
-                                       # scheduler plugin/extender + mock agent or AI Decision Service +
-                                       # prerequisites
+                                       # scheduler plugin/extender + mock agent or AI Decision Service
+    prerequisites/                     # helmfile.yaml: cert-manager, metrics-server, kube-prometheus-stack,
+                                       # each its own release, plus our values for each
 demo/
   lib/demo_common.sh                   # Helpers shared by both demo scripts
   demo_rebalance_with_ai_decision_service.sh  # Selectable scenarios against the real AI Decision Service,

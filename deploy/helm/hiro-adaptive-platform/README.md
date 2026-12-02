@@ -2,9 +2,9 @@
 
 Umbrella Helm chart for the full HIRO Adaptive Orchestrator stack: the
 operator (as a local subchart dependency on `dist/chart`), the pod-mutating
-webhook, a custom scheduler (plugin or extender — pick one), an opt-in mock
-decision agent for demos, and optional bundled cluster prerequisites
-(cert-manager, metrics-server, kube-prometheus-stack).
+webhook, a custom scheduler (plugin or extender — pick one) and an opt-in mock
+decision agent for demos. Cluster prerequisites (cert-manager, metrics-server,
+Prometheus) are their own releases — see [Cluster prerequisites](#cluster-prerequisites).
 
 It is an additive, parallel path to `deploy/scripts/deploy_full_stack.sh` — see
 [When to use this vs. the shell script](#when-to-use-this-vs-deploy_full_stacksh)
@@ -82,7 +82,6 @@ kubectl apply -k config/samples/   # optional demo apps + profiles, never Helm-o
 | Scheduler plugin (standalone scheduler Deployment) | `scheduler.mode: plugin` | Pods opt in via `spec.schedulerName` — the webhook sets this automatically, or you can set it by hand without the webhook. |
 | Scheduler extender (patches the cluster's kube-scheduler) | `scheduler.mode: extender` | Affects every pod via the default scheduler. Privileged hook Jobs — see [Scheduler extender privileges](#scheduler-extender-privileges). |
 | Mock decision agent | `mockAgent.enable` | Demo/eval only. Real deployments point `DECISION_AGENT_URL` at their own agent instead. |
-| Bundled cert-manager / metrics-server / kube-prometheus-stack | `prerequisites.{certManager,metricsServer,prometheus}.enable` | Off by default — see [Bundled prerequisites](#bundled-prerequisites). cert-manager is only useful with `webhook.tls.mode=certManager`, and then must be installed first. |
 
 ## Values reference
 
@@ -165,22 +164,6 @@ Requires `scheduler.mode: plugin` (see
 both can be set in the same install. See [Webhook TLS](#webhook-tls) for the
 three `tls.mode` values.
 
-### `prerequisites` / bundled dependency passthrough
-
-```yaml
-prerequisites:
-  certManager: { enable: false }
-  metricsServer: { enable: false }
-  prometheus: { enable: false }
-
-cert-manager: { crds: { enabled: true } }          # passthrough to the cert-manager subchart
-metrics-server: { args: [--kubelet-insecure-tls] } # passthrough to the metrics-server subchart
-prometheus: { prometheus: { prometheusSpec: { ... } } } # passthrough to kube-prometheus-stack
-```
-
-See [Bundled prerequisites](#bundled-prerequisites) for why the enable flags
-and the passthrough config are two separate top-level keys instead of one.
-
 ### `scheduler`
 
 ```yaml
@@ -242,13 +225,11 @@ HELM_EXTRA_ARGS="\
 HELM_EXTRA_ARGS="--set scheduler.mode=extender" make helm-platform-deploy
 ```
 
-**Demo/eval on Kind — mock agent, bundled monitoring, then samples:**
+**Demo/eval on Kind — monitoring and metrics-server first, then mock agent and samples:**
 
 ```sh
-HELM_EXTRA_ARGS="\
-  --set mockAgent.enable=true \
-  --set prerequisites.metricsServer.enable=true \
-  --set prerequisites.prometheus.enable=true" \
+helmfile -f deploy/helm/prerequisites/helmfile.yaml -l name=monitoring -l name=metrics-server sync
+HELM_EXTRA_ARGS="--set mockAgent.enable=true --set hiro-operator.prometheus.enabled=true" \
   make helm-platform-deploy
 kubectl apply -k config/samples/
 ```
@@ -296,9 +277,11 @@ whether the scheduler plugin is being deployed.
   reissue. `helm template` has no cluster to look up, so it prints a fresh
   certificate each time.
 - **`certManager`** — a cert-manager `Issuer` + `Certificate`, rotated
-  automatically. cert-manager must already be running: its CRDs cannot be
-  created in the same install as the `Issuer`/`Certificate` that use them, so
-  combining this with `prerequisites.certManager.enable=true` fails the render.
+  automatically. cert-manager must already be running, since its CRDs must
+  exist before the `Issuer`/`Certificate` that use them: install it first as
+  its own release (see [Cluster prerequisites](#cluster-prerequisites)). The
+  Secret carries Helm's ownership marks, so switching back to `helm` later is a
+  plain upgrade.
 - **`existingSecret`** — you supply a `webhook-server-cert` Secret (`tls.crt`,
   `tls.key`) and the base64 CA in `webhook.tls.caBundle`.
 
@@ -331,33 +314,32 @@ meaningfully more privilege than the rest of this chart:
 This is unusually broad access for a Helm chart. Review
 `templates/scheduler-extender/` before granting it in a shared cluster.
 
-## Bundled prerequisites
+## Cluster prerequisites
 
-`prerequisites.{certManager,metricsServer,prometheus}.enable` bundle
-jetstack/cert-manager, metrics-server, and kube-prometheus-stack as
-dependencies of *this* release. They're off by default and meant for an
-isolated/demo/Kind cluster only — **`helm uninstall` on this release removes
-them too**. On a shared cluster, install these yourself once and leave the
-flags off.
+This chart installs only HIRO. cert-manager (only for
+`webhook.tls.mode=certManager`), metrics-server and Prometheus
+(kube-prometheus-stack) are each their own Helm release, with chart, version
+and values listed in [`deploy/helm/prerequisites/helmfile.yaml`](../prerequisites/helmfile.yaml).
+Install the ones your cluster doesn't already have:
 
-The enable flag and the dependency's own passthrough config live under two
-different top-level keys (`prerequisites.certManager.enable` vs.
-`certManager.crds.enabled`) rather than one — cert-manager's chart enforces
-a strict values schema that rejects unknown top-level keys, so an `enable`
-key living alongside its real config breaks validation. The other two
-dependencies don't currently enforce this, but the same split is applied to
-all three for consistency.
+```sh
+helmfile -f deploy/helm/prerequisites/helmfile.yaml -l name=metrics-server sync   # one
+helmfile -f deploy/helm/prerequisites/helmfile.yaml sync                          # all
+```
 
-Two behaviors from `deploy/scripts/deploy_full_stack.sh` aren't replicated here:
-
-- The script auto-detects and skips installing a component if something
-  similar already exists cluster-wide. Helm has no equivalent — enabling
-  `prerequisites.*` in a cluster that already runs an unrelated
-  Prometheus/Grafana risks a conflicting duplicate (e.g. a node-exporter
-  hostPort clash).
-- The script self-heals a previous failed install before retrying. A failed
-  bundled-dependency release inside this one umbrella install is not
-  self-healing — you may need `helm uninstall` and a clean retry.
+- **Why separate releases:** switching one on later is its own first install,
+  so its CRDs come with it, and uninstalling this chart leaves it in place.
+- **Already in the cluster:** cert-manager and metrics-server fail loudly
+  (Helm's ownership check names the owner). Prometheus doesn't: it installs a
+  second stack beside yours, so install it only when the cluster has no
+  Prometheus operator.
+- **metrics-server values** set `--kubelet-insecure-tls`, which is for
+  Kind/minikube/k3d only.
+- **Moving from the old bundled chart** (`prerequisites.*.enable`): upgrade
+  this chart first, which removes the bundled copies, then install the
+  releases. The bundled cert-manager's CRDs stay behind, still owned by this
+  release; take them over once with
+  `helmfile -f deploy/helm/prerequisites/helmfile.yaml -l name=cert-manager sync --take-ownership`.
 
 ## CRDs and uninstalling
 
@@ -377,13 +359,14 @@ template`:
 
 - **`deploy/scripts/deploy_full_stack_with_helm.sh`** — local, against a Kind cluster.
   Regenerates `dist/chart` from source, builds the operator + scheduler
-  images, loads them into Kind (no registry needed), deploys everything
+  images, loads them into Kind (no registry needed), installs the switched-on
+  [cluster prerequisites](#cluster-prerequisites) with helmfile and the stack
   with one `helm upgrade --install`, and health-checks the result. Writes a standalone
   kubeconfig to `.kind-kubeconfig-<cluster-name>.yaml` and prints it.
   No `GITHUB_PAT_TOKEN`/registry needed — images build and load locally.
   Options: `KIND_CLUSTER_NAME`, `SCHED_K8S_VERSION`, `HELM_NAMESPACE`,
   `HELM_PLATFORM_RELEASE`, `SCHED_NAME`, `SCHEDULER_MODE`,
-  `USE_MOCK_AGENT`, `DEPLOY_SAMPLES`, `DEPLOY_PROMETHEUS`, `DEPLOY_METRICS_SERVER` and
+  `USE_MOCK_AGENT`, `DEPLOY_SAMPLES`, `DEPLOY_CERT_MANAGER`, `DEPLOY_PROMETHEUS`, `DEPLOY_METRICS_SERVER` and
   `OTLP_ENDPOINT` to pick which components get deployed. Usage:
   `deploy/scripts/deploy_full_stack_with_helm.sh [deploy|clean|destroy]` — `clean`
   uninstalls the release and keeps the cluster, `destroy` deletes it.
