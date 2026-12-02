@@ -1,0 +1,16 @@
+# kube-prometheus-stack, installed as its own release by deploy/scripts/deploy_full_stack_with_helm.sh
+# (DEPLOY_PROMETHEUS=true). Only what we change from the chart's defaults.
+prometheus:
+  prometheusSpec:
+    # Empty selectors = scrape ServiceMonitors in every namespace, not just ones with this
+    # release's Helm labels, so the operator's and the scheduler's own are seen.
+    # serviceMonitorSelectorNilUsesHelmValues must also be false, or the chart treats an
+    # empty {} as "unset" and generates a selector anyway.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelector: {}
+    serviceMonitorNamespaceSelector: {}
+
+# HIRO doesn't use it (node usage comes from metrics-server, container history from the kubelet and
+# kube-state-metrics), and its host port 9100 clashes with any node-exporter the cluster already runs.
+nodeExporter:
+  enabled: false

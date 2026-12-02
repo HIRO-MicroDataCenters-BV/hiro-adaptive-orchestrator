@@ -35,16 +35,16 @@ dependencies:
   # invalid uppercase resource names.
   - name: cert-manager
     alias: cert-manager
-    version: ">=1.17.0"
+    version: "1.21.3"
     repository: "https://charts.jetstack.io"
     condition: prerequisites.certManager.enable
   - name: metrics-server
     alias: metrics-server
-    version: ">=3.12.0"
+    version: "3.14.0"
     repository: "https://kubernetes-sigs.github.io/metrics-server/"
     condition: prerequisites.metricsServer.enable
   - name: kube-prometheus-stack
     alias: prometheus
-    version: ">=65.0.0"
+    version: "94.4.0"
     repository: "https://prometheus-community.github.io/helm-charts"
     condition: prerequisites.prometheus.enable

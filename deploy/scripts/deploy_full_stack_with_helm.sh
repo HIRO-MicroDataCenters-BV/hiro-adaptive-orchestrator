@@ -56,9 +56,17 @@
 # on Docker Desktop (macOS, Windows), the kind network's gateway IP on Linux.
 #   DEPLOY_SAMPLES        nginx + OrchestrationProfile samples from config/samples/,
 #                         applied with kubectl after Helm, never Helm-owned (default: true)
-#   DEPLOY_PROMETHEUS     Bundle kube-prometheus-stack and turn on both
-#                         ServiceMonitors, so the hiro_* metrics are actually
-#                         scraped instead of just exposed      (default: false)
+#   DEPLOY_PROMETHEUS     Install the monitoring chart as its own release, before
+#                         this one, and turn on both ServiceMonitors, so the
+#                         hiro_* metrics are actually scraped instead of just
+#                         exposed. Switching it on later is a plain upgrade.
+#                         Set false to use your own Prometheus (default: false)
+#   MONITORING_RELEASE    Its release name                (default: monitoring)
+#   MONITORING_NAMESPACE  Its namespace                   (default: monitoring)
+#   MONITORING_CHART      Its chart, from prometheus-community; the values in
+#                         deploy/helm/prerequisites/ are written for the
+#                         default                (default: kube-prometheus-stack)
+#   MONITORING_CHART_VERSION  Its chart version, tested       (default: 94.4.0)
 #   DEPLOY_METRICS_SERVER Bundle metrics-server: live node and pod usage for the
 #                         CPU/Memory triggers and each decision request. Set
 #                         false if the cluster already runs one (default: true)
@@ -126,6 +134,10 @@ USE_MOCK_AGENT=${USE_MOCK_AGENT:-false}
 USE_AI_DECISION_SERVICE=${USE_AI_DECISION_SERVICE:-true}
 DEPLOY_SAMPLES=${DEPLOY_SAMPLES:-true}
 DEPLOY_PROMETHEUS=${DEPLOY_PROMETHEUS:-false}
+MONITORING_RELEASE=${MONITORING_RELEASE:-monitoring}
+MONITORING_NAMESPACE=${MONITORING_NAMESPACE:-monitoring}
+MONITORING_CHART=${MONITORING_CHART:-kube-prometheus-stack}
+MONITORING_CHART_VERSION=${MONITORING_CHART_VERSION:-94.4.0}
 DEPLOY_METRICS_SERVER=${DEPLOY_METRICS_SERVER:-true}
 OTLP_ENDPOINT=${OTLP_ENDPOINT:-}
 SCHEDULER_MODE=${SCHEDULER_MODE:-plugin}
@@ -348,6 +360,19 @@ load_images_into_kind() {
 # the chart itself — the PlacementServer URL from the release name, the webhook
 # certificate generated in-chart, ENABLE_WEBHOOKS / HIRO_SCHEDULER_NAME derived
 # from the same flags — so this is just values.
+# Monitoring is cluster infrastructure with its own lifecycle, so it is its own release, installed
+# before ours: Helm creates its CRDs on that release's first install, and our ServiceMonitors find them.
+deploy_monitoring() {
+  [ "$DEPLOY_PROMETHEUS" = "true" ] || return 0
+  step "Deploying ${MONITORING_CHART} ${MONITORING_CHART_VERSION} as its own release: ${MONITORING_RELEASE}"
+  helm upgrade --install "$MONITORING_RELEASE" "$MONITORING_CHART" \
+    --repo https://prometheus-community.github.io/helm-charts \
+    --version "$MONITORING_CHART_VERSION" \
+    --namespace "$MONITORING_NAMESPACE" --create-namespace \
+    --values "${REPO_ROOT}/deploy/helm/prerequisites/kube-prometheus-stack.yaml" \
+    --wait --timeout 10m
+}
+
 deploy_stack() {
   step "Deploying deploy/helm/hiro-adaptive-platform (single helm run)"
 
@@ -357,7 +382,6 @@ deploy_stack() {
       --set hiro-operator.manager.image.tag=${OPERATOR_TAG} \
       --set hiro-operator.manager.image.pullPolicy=IfNotPresent \
       --set hiro-operator.metrics.port=${OPERATOR_METRICS_PORT} \
-      --set prerequisites.prometheus.enable=${DEPLOY_PROMETHEUS} \
       --set prerequisites.metricsServer.enable=${DEPLOY_METRICS_SERVER} \
       --set hiro-operator.prometheus.enabled=${DEPLOY_PROMETHEUS}"
 
@@ -516,10 +540,10 @@ operator_sa_name() {
     -o jsonpath='{.items[0].spec.template.spec.serviceAccountName}' 2>/dev/null || true
 }
 
-# Which ServiceAccount the chart should grant /metrics read access to. Bundled
-# Prometheus grants itself, so nothing is needed there.
+# Which ServiceAccount the chart should grant /metrics read access to. The
+# monitoring release's Prometheus grants itself, so nothing is needed there.
 resolve_metrics_reader() {
-  # Prometheus (bundled) grants itself, so no reader is needed there.
+  # Its ClusterRole already allows GET /metrics, from any namespace.
   if [ "$DEPLOY_PROMETHEUS" = "true" ] && [ -z "$METRICS_READER_SA" ]; then
     return
   fi
@@ -722,7 +746,7 @@ print_scrape_and_tracing_guide() {
 
   if [ "$DEPLOY_PROMETHEUS" != "true" ]; then
     print_subhead "Scraping — metrics are exposed but nothing collects them"
-    echo "      Bundled kube-prometheus-stack:"
+    echo "      kube-prometheus-stack as its own release (${MONITORING_RELEASE}):"
     echo "        DEPLOY_PROMETHEUS=true deploy/scripts/deploy_full_stack_with_helm.sh deploy"
     echo ""
     echo "      Or your own Prometheus:"
@@ -767,6 +791,7 @@ run_deploy() {
   build_ai_decision_service_image
   load_images_into_kind
   resolve_metrics_reader
+  deploy_monitoring
   deploy_stack
   restart_built_images
   resolve_placement_server_url
@@ -801,6 +826,10 @@ run_clean() {
   make -C "$REPO_ROOT" helm-platform-uninstall \
     HELM_NAMESPACE="$HELM_NAMESPACE" \
     HELM_PLATFORM_RELEASE="$HELM_PLATFORM_RELEASE"
+  if helm status "$MONITORING_RELEASE" -n "$MONITORING_NAMESPACE" >/dev/null 2>&1; then
+    echo "  Kept the monitoring release '$MONITORING_RELEASE' (cluster infrastructure); remove it with:"
+    echo "    helm uninstall $MONITORING_RELEASE -n $MONITORING_NAMESPACE"
+  fi
 
   echo ""
   echo "  Kind cluster '$KIND_CLUSTER_NAME' is still running — redeploy with:"
