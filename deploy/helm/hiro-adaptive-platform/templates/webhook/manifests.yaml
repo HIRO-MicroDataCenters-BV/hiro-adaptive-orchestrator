@@ -6,9 +6,6 @@
 {{- if not (has $mode (list "helm" "certManager" "existingSecret")) }}
 {{- fail (printf "webhook.tls.mode must be helm, certManager or existingSecret, got %q" $mode) }}
 {{- end }}
-{{- if and (eq $mode "certManager") .Values.prerequisites.certManager.enable }}
-{{- fail "webhook.tls.mode=certManager with prerequisites.certManager.enable=true cannot work in one install: cert-manager's CRDs and the Issuer/Certificate that use them can't be created together. Install cert-manager first (or use webhook.tls.mode=helm)." }}
-{{- end }}
 {{- $svc := printf "%s-webhook-service" .Release.Name }}
 {{- $caBundle := "" }}
 {{- if eq $mode "helm" }}

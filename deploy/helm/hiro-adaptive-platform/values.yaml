@@ -2,57 +2,10 @@
 ## ║  hiro-adaptive-platform — umbrella chart values                     ║
 ## ╚═════════════════════════════════════════════════════════════════════╝
 ##
-## A top-level key matching a Chart.yaml alias (hiro-operator,
-## cert-manager, metrics-server, prometheus) is passthrough config for
-## that subchart. Everything else belongs to this chart's templates/.
-
-## ╔═════════════════════════════════════════════════════════════════════╗
-## ║  PREREQUISITES · bundled subcharts, all off by default              ║
-## ╚═════════════════════════════════════════════════════════════════════╝
-## Cluster-wide infra this stack can use — bundled here only for
-## convenience on a demo/Kind cluster, off by default. Production posture:
-## install these yourself, shared across the cluster. `helm uninstall` on
-## this release removes anything bundled here too.
-prerequisites:
-  # Only for webhook.tls.mode=certManager, and then install it BEFORE this
-  # release (its CRDs can't be created in the same install as the Issuer and
-  # Certificate that use them) — the default webhook.tls.mode=helm needs none.
-  certManager:
-    enable: false
-  # Powers the rebalance engine's CPU/Memory pressure triggers.
-  metricsServer:
-    enable: false
-  # Lets a Prometheus instance scrape this stack's metrics.
-  prometheus:
-    enable: false
-
-## ─── cert-manager ─────────────────────────────────────────────────────
-## Passthrough config for the three above — harmless while the matching
-## prerequisites.* stays off. The enable flags live in prerequisites, not
-## here, because cert-manager's chart schema rejects unknown keys like
-## "enable".
-cert-manager:
-  # cert-manager's chart doesn't install its own CRDs by default.
-  crds:
-    enabled: true
-
-## ─── metrics-server ───────────────────────────────────────────────────
-metrics-server:
-  # Kind/minikube/k3d only — kubelet certs aren't trusted there.
-  args:
-    - --kubelet-insecure-tls
-
-## ─── prometheus · kube-prometheus-stack ───────────────────────────────
-prometheus:
-  prometheus:
-    prometheusSpec:
-      # Empty selectors = scrape ServiceMonitors everywhere, not just ones
-      # with this release's Helm labels (needed to see the operator's own).
-      # serviceMonitorSelectorNilUsesHelmValues must also be false, or this
-      # chart treats an empty {} as "unset" and auto-generates one anyway.
-      serviceMonitorSelectorNilUsesHelmValues: false
-      serviceMonitorSelector: {}
-      serviceMonitorNamespaceSelector: {}
+## The top-level key hiro-operator is passthrough config for the operator
+## subchart (its Chart.yaml alias). Everything else belongs to this chart's
+## templates/. Cluster prerequisites (cert-manager, metrics-server,
+## Prometheus) are their own releases: deploy/helm/prerequisites/helmfile.yaml.
 
 ## ╔═════════════════════════════════════════════════════════════════════╗
 ## ║  HIRO-OPERATOR · the operator, via the dist/chart subchart          ║
@@ -287,8 +240,8 @@ scheduler:
 ## hiro-operator.config (OTEL_*) and scheduler.plugin.tracing.
 observability:
   ## ServiceAccounts allowed to GET /metrics, as "namespace:serviceaccount".
-  ## Empty means nothing can read either endpoint. The bundled Prometheus
-  ## (prerequisites.prometheus) already grants itself this.
+  ## Empty means nothing can read either endpoint. The kube-prometheus-stack
+  ## from deploy/helm/prerequisites/helmfile.yaml already grants itself this.
   metricsReaders: []
   ## Also allow the operator's own ServiceAccount to read /metrics — handy for
   ## curling the endpoints by hand with a token from `kubectl create token`.

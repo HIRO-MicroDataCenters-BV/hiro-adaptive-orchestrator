@@ -20,8 +20,8 @@ name: Deploy to Target Cluster
 #   SCHEDULER_MODE                none | plugin | extender        (default: none)
 #   WEBHOOK_ENABLE                true | false                    (default: false)
 #   WEBHOOK_TLS_MODE              helm | certManager | existingSecret (default: helm)
-#   PREREQ_METRICS_SERVER_ENABLE  true | false                    (default: false)
-#   PREREQ_PROMETHEUS_ENABLE      true | false                    (default: false)
+#   PREREQ_METRICS_SERVER_ENABLE  Retired: the chart no longer bundles metrics-server or Prometheus.
+#   PREREQ_PROMETHEUS_ENABLE      Left true, the deploy stops instead of letting the upgrade remove them.
 #   MOCK_AGENT_ENABLE             true | false                    (default: false)
 #   AI_DECISION_SERVICE_ENABLE    true | false                    (default: false)
 #   HELM_EXTRA_VALUES             Catch-all extra --set/-f args, applied on every run
@@ -97,6 +97,14 @@ jobs:
         run: |
           export KUBECONFIG="$HOME/.kube/config"
 
+          # Retired vars: a release that bundled these would lose them on this upgrade, so stop and say so.
+          for v in PREREQ_METRICS_SERVER_ENABLE PREREQ_PROMETHEUS_ENABLE; do
+            if [ "${!v}" = "true" ]; then
+              echo "::error::$v=true, but the chart no longer bundles it, so this upgrade would remove it from the cluster. Unset $v to go ahead, then install it as its own release from deploy/helm/prerequisites/helmfile.yaml in this repo."
+              exit 1
+            fi
+          done
+
           # webhook.tls.mode=certManager: hard failure. The webhook's TLS cert
           # is issued by cert-manager's Issuer/Certificate CRs (see
           # templates/certmanager/); with no cert-manager in the cluster those
@@ -113,18 +121,14 @@ jobs:
           # metricsServer: soft warning. internal/rebalance/pressure.go returns
           # a descriptive per-call error when metrics.k8s.io is unreachable —
           # the operator keeps running, only CPU/Memory pressure triggers degrade.
-          if [ "$PREREQ_METRICS_SERVER_ENABLE" != "true" ]; then
-            if ! kubectl get apiservice v1beta1.metrics.k8s.io >/dev/null 2>&1; then
-              echo "::warning::prerequisites.metricsServer.enable=false and no metrics-server was found on the target cluster (missing APIService v1beta1.metrics.k8s.io). The rebalance engine's CPU/Memory pressure triggers will error out until metrics-server is available. Fix: set PREREQ_METRICS_SERVER_ENABLE=true, or install metrics-server on the target cluster yourself."
-            fi
+          if ! kubectl get apiservice v1beta1.metrics.k8s.io >/dev/null 2>&1; then
+            echo "::warning::No metrics-server was found on the target cluster (missing APIService v1beta1.metrics.k8s.io). The rebalance engine's CPU/Memory pressure triggers will error out until metrics-server is available. Fix: install it as its own release, e.g. from deploy/helm/prerequisites/helmfile.yaml in this repo."
           fi
 
           # prometheus: informational only. Nothing in the operator depends on
           # Prometheus internally — it's just a scrape target for monitoring.
-          if [ "$PREREQ_PROMETHEUS_ENABLE" != "true" ]; then
-            if ! kubectl get crd servicemonitors.monitoring.coreos.com >/dev/null 2>&1; then
-              echo "::notice::prerequisites.prometheus.enable=false and no Prometheus Operator was found on the target cluster (missing CRD servicemonitors.monitoring.coreos.com). This only affects metrics scraping — the stack itself will run normally without it."
-            fi
+          if ! kubectl get crd servicemonitors.monitoring.coreos.com >/dev/null 2>&1; then
+            echo "::notice::No Prometheus Operator was found on the target cluster (missing CRD servicemonitors.monitoring.coreos.com). This only affects metrics scraping — the stack itself will run normally without it."
           fi
 
       - name: Deploy deploy/helm/hiro-adaptive-platform
@@ -149,8 +153,6 @@ jobs:
             --set scheduler.mode=$SCHED_MODE \
             --set webhook.enable=$WEBHOOK_ENABLE \
             --set webhook.tls.mode=${{ vars.WEBHOOK_TLS_MODE || 'helm' }} \
-            --set prerequisites.metricsServer.enable=${{ vars.PREREQ_METRICS_SERVER_ENABLE || 'false' }} \
-            --set prerequisites.prometheus.enable=${{ vars.PREREQ_PROMETHEUS_ENABLE || 'false' }} \
             --set mockAgent.enable=${{ vars.MOCK_AGENT_ENABLE || 'false' }} \
             --set aiDecisionService.image.repository=${AI_DECISION_SERVICE_IMAGE_REPO%%:*} \
             --set aiDecisionService.image.tag=${AI_DECISION_SERVICE_IMAGE_REPO##*:} \

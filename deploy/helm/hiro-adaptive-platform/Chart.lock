@@ -2,14 +2,5 @@ dependencies:
 - name: hiro-adaptive-orchestrator
   repository: file://../../../dist/chart
   version: 0.1.0
-- name: cert-manager
-  repository: https://charts.jetstack.io
-  version: v1.21.3
-- name: metrics-server
-  repository: https://kubernetes-sigs.github.io/metrics-server/
-  version: 3.14.0
-- name: kube-prometheus-stack
-  repository: https://prometheus-community.github.io/helm-charts
-  version: 94.4.0
-digest: sha256:82e017aeb643f7127d1be57c486687597ad295e2afb6d0dfcdffec784e2a5709
-generated: "2026-12-02T03:01:00.609511+01:00"
+digest: sha256:719a674c441c3adc0eeb1de7858e0388938c31c4b10001fa4b12c1d3c11ac8d5
+generated: "2026-12-02T04:41:15.583375+01:00"
