@@ -60,10 +60,10 @@ graph LR
 
 ## 🚀 <u>Quick Start</u>
 
-Needs Go, Docker, kubectl, Helm, and Kind on your machine — see [Prerequisites](#prerequisites)
+Needs Go, Docker, kubectl, Helm, helmfile, and Kind on your machine — see [Prerequisites](#prerequisites)
 for versions. No Kubernetes cluster required up front; step 1 creates a local Kind one.
 
-**1. Deploy.** Installs the operator, webhook, scheduler, and mock agent as one Helm release
+**1. Deploy.** Installs the operator, webhook, scheduler, and AI Decision Service as one Helm release
 against a local Kind cluster — no registry or GHCR token needed, since images build locally and
 load straight into Kind:
 
@@ -72,7 +72,7 @@ deploy/scripts/deploy_full_stack_with_helm.sh deploy
 ```
 
 **2. Verify.** The deploy health-checks the PlacementServer and prints the pods, then ends with
-copy-pasteable port-forward commands and access URLs — the PlacementServer, the mock agent, and
+copy-pasteable port-forward commands and access URLs — the PlacementServer, the AI Decision Service, and
 both `hiro_*` metrics endpoints, with a bearer token already granted so the `curl`s work as
 printed. To re-check the pods later:
 
@@ -111,8 +111,10 @@ deploy/scripts/deploy_full_stack_with_helm.sh destroy   # the whole Kind cluster
 
 ### Beyond the defaults
 
-For a real cluster (not Kind), deploy the same umbrella chart at `deploy/helm/hiro-adaptive-platform`
-with `make helm-platform-deploy` instead of step 1.
+For a real cluster (not Kind), first install the prerequisites it doesn't already have, each as its
+own release, from [deploy/helm/prerequisites/helmfile.yaml](deploy/helm/prerequisites/helmfile.yaml)
+(`helmfile -f deploy/helm/prerequisites/helmfile.yaml -l name=<release> sync`). Then deploy the same
+umbrella chart at `deploy/helm/hiro-adaptive-platform` with `make helm-platform-deploy` instead of step 1.
 
 Every parameter has a sane default and can be overridden via environment variables:
 
@@ -120,13 +122,28 @@ Every parameter has a sane default and can be overridden via environment variabl
 KIND_CLUSTER_NAME=my-cluster deploy/scripts/deploy_full_stack_with_helm.sh deploy
 
 SCHEDULER_MODE=extender    deploy/scripts/deploy_full_stack_with_helm.sh deploy   # patch kube-scheduler instead
-DEPLOY_PROMETHEUS=true     deploy/scripts/deploy_full_stack_with_helm.sh deploy   # bundle Prometheus and scrape hiro_*
+DEPLOY_PROMETHEUS=true     deploy/scripts/deploy_full_stack_with_helm.sh deploy   # Prometheus as its own release, scraping hiro_*
 OTLP_ENDPOINT=alloy:4317   deploy/scripts/deploy_full_stack_with_helm.sh deploy   # export traces
-USE_MOCK_AGENT=false       deploy/scripts/deploy_full_stack_with_helm.sh deploy   # point at a real AI agent
+USE_MOCK_AGENT=true USE_AI_DECISION_SERVICE=false \
+                           deploy/scripts/deploy_full_stack_with_helm.sh deploy   # the mock agent instead of the AI Decision Service
 ```
 
 Each of these drives both the Helm values and the script's closing summary, so what it prints
 always matches what was deployed.
+
+**Use a model.** Placement and rebalance are decided by code until you turn a model on. For
+example, Kev for placement, with Kev on your machine and Kind on Docker Desktop:
+
+```bash
+AI_DECISION_SERVICE_MODEL_PROVIDER=kev \
+AI_DECISION_SERVICE_MODEL_BASE_URL=http://host.docker.internal:8009 \
+AI_DECISION_SERVICE_MODEL_PATH=/v1/systemone \
+AI_DECISION_SERVICE_MODEL_NAME=kev-latest \
+deploy/scripts/deploy_full_stack_with_helm.sh deploy
+```
+
+The address for other setups, using an LLM instead, and what changes for a new model are in
+**[docs/decision-models.md](docs/decision-models.md#what-changes-for-a-new-model)**.
 
 Every other deployment path — shell scripts, operator-only, scheduler-only, extender-only, mock agent, manual Kustomize, YAML bundle — plus the full environment-variable reference and phase-by-phase breakdown, is documented in **[docs/deployment.md](docs/deployment.md)**.
 
@@ -142,31 +159,24 @@ Every other deployment path — shell scripts, operator-only, scheduler-only, ex
 
 ### <u>Components</u>
 
-Two binaries get deployed, plus an optional mock AI agent for local testing:
+Three binaries get deployed, plus an optional mock agent for local testing:
 
-| Deployed unit            | Binary                         | What it is                                                                                                                                                                 |
-| ------------------------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Operator**             | `cmd/main.go`                  | One pod, one process, three cooperating parts (below)                                                                                                                      |
-| **Scheduler Plugin**     | `scheduler-plugin/cmd/main.go` | A custom `kube-scheduler` build with the `HIROScore` plugin registered. Only needed for the plugin path — the extender path uses the cluster's existing default scheduler. |
-| **Mock Decision Agent**  | `deploy/manifests/mock_decision_agent.yaml` | Python HTTP server standing in for a real AI agent in local/CI runs: random placement scores, random `Move`/`NoOp` rebalance answers                                       |
+| Deployed unit | Binary | What it does | Details |
+|---|---|---|---|
+| **Operator** | `cmd/main.go` | One pod, one process, three parts (below) | [Component wiring](docs/architecture.md#component-wiring) |
+| **Scheduler Plugin** | `scheduler-plugin/cmd/main.go` | A custom `kube-scheduler` with the `HIROScore` plugin. Only for the plugin path; the extender path uses the cluster's own scheduler | [Plugin path](docs/architecture.md#plugin-path-hiro-scheduler--placementserver) |
+| **AI Decision Service** | `ai-decision-service/cmd/main.go` | Decides placement and rebalance. Asks a model when one is set (off by default), checks its answer, and falls back to code | [Service](ai-decision-service/README.md) · [Use or add a model](docs/decision-models.md) |
+| **Mock Decision Agent** | `deploy/manifests/mock_decision_agent.yaml` | Random answers, in place of the AI Decision Service, for local tests | [Mock agent](docs/deployment.md#mock-decision-agent) |
 
 Inside the operator process:
 
-| Part                 | Package                      | Role                                                                                                                                                                                       |
-| -------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Reconciler**       | `internal/controller/`       | Watches `OrchestrationProfile` and its referenced workloads, computes `status`                                                                                                             |
-| **PlacementServer**  | `internal/placement-server/` | HTTP listener on `:8090` serving 5 routes — `/api/v1/placement/score` + `/api/v1/placement/filter` (plugin), `/extender/filter`, `/extender/prioritize`, `/healthz` — see [docs/architecture.md](docs/architecture.md#placementserver) |
-| **Rebalance Engine** | `internal/rebalance/`        | Detects triggers, consults the AI, enacts `Move`/`RetryPendingSchedule`. Shares a `DecisionStore` with the PlacementServer so an accepted `Move` biases where the replacement pod lands — see [internal/rebalance/README.md](internal/rebalance/README.md) |
+| Part | Package | What it does | Details |
+|---|---|---|---|
+| **Reconciler** | `internal/controller/` | Watches `OrchestrationProfile` and its workloads, and fills in `status` | [Reconciliation flow](docs/architecture.md#reconciliation-flow) |
+| **PlacementServer** | `internal/placement-server/` | HTTP on `:8090`. The scheduler plugin or extender calls it, and it asks the AI Decision Service for node scores | [PlacementServer](docs/architecture.md#placementserver) |
+| **Rebalance Engine** | `internal/rebalance/` | Detects triggers, asks the AI Decision Service, and carries out Move, AdjustReplicas, AdjustResources or a retry | [Rebalance engine](internal/rebalance/README.md) |
 
-The `OrchestrationProfile` CRD is how you drive all of it: it binds a placement strategy
-(`Balanced`/`Packed`/`Spread`) and optional resource awareness (CPU/Memory/GPU/Energy) to one
-workload, and reports what happened back in its `status`.
-
-See **[docs/architecture.md](docs/architecture.md)** for the component wiring diagram, the
-reconciliation flow, the Plugin and Extender request paths, and the full `OrchestrationProfile`
-CRD spec — **[internal/rebalance/README.md](internal/rebalance/README.md)** for the rebalance
-engine's decision lifecycle — and **[docs/scheduling-flows.md](docs/scheduling-flows.md)** for
-function-level call traces of both scheduling paths.
+The `OrchestrationProfile` CRD drives all of it: it binds a placement strategy (`Balanced`, `Packed` or `Spread`) and optional resource awareness (CPU, memory, GPU, energy) to one workload, and reports back in its `status`. Full spec: [OrchestrationProfile CRD](docs/architecture.md#orchestrationprofile-crd). Function-level call traces of both scheduling paths: [docs/scheduling-flows.md](docs/scheduling-flows.md).
 
 ---
 
@@ -189,7 +199,7 @@ graph TB
 - **Multi-dimensional resource awareness** — CPU, Memory, GPU, Energy
 - **Energy-aware orchestration** — optional integration with an `EnergyAwareOrchestration` CRD
 - **Dynamic rebalancing** — trigger-based (energy threshold, CPU/memory threshold, node failure, scheduled); hybrid periodic + event-driven detection feeding a decision lifecycle state machine — see [internal/rebalance/README.md](internal/rebalance/README.md)
-- **AI-delegated scoring** — pluggable external decision agent via HTTP
+- **AI decisions with a replaceable model** — the AI Decision Service asks a model (Kev or any OpenAI-style LLM) for placement and rebalance, checks every answer, and falls back to code; switching models is config only — see [docs/decision-models.md](docs/decision-models.md)
 - **Custom scheduler plugin** — `HIROScore` runs as a separate `hiro-scheduler` binary; pods opt in via `schedulerName: hiro-scheduler`
 - **Pod scheduler webhook** — `MutatingAdmissionWebhook` auto-sets `spec.schedulerName: hiro-scheduler` on pods governed by an `OrchestrationProfile`; TLS provisioned automatically by cert-manager; enabled with `DEPLOY_SCHEDULER_PLUGIN=true`
 - **Scheduler extender support** — for managed clusters where a custom scheduler pod cannot be deployed; uses ClusterIP for reliable reachability from `hostNetwork` kube-scheduler
@@ -205,7 +215,7 @@ graph TB
 
 ```mermaid
 flowchart LR
-    Tools["Go, Docker, kubectl,<br/>Kustomize, Helm, kubebuilder"] --> Cluster["Reachable k8s cluster<br/>v1.29+, ~/.kube/config"]
+    Tools["Go, Docker, kubectl,<br/>Kustomize, Helm, helmfile, kubebuilder"] --> Cluster["Reachable k8s cluster<br/>v1.29+, ~/.kube/config"]
 ```
 
 | Tool        | Minimum version | Purpose                    |
@@ -215,12 +225,13 @@ flowchart LR
 | kubectl     | v1.29+          | Interact with cluster      |
 | Kustomize   | v5.8+           | Deploy via manifests       |
 | Helm        | v3+             | Deploy via Helm chart      |
+| helmfile    | v1+             | Install cluster prerequisites |
 | Kind        | any recent      | Local / E2E testing        |
 | kubebuilder | v4              | Scaffold / code generation |
 
 A running Kubernetes cluster (v1.29+) with `~/.kube/config` pointing to it is required for deployment.
 
-Some paths need more — cert-manager for the scheduler webhook's TLS, a reachable Decision Agent (a mock is used by default). The recommended Helm path handles both automatically; see [docs/deployment.md](docs/deployment.md) for what each other path needs.
+Some paths need more — cert-manager for the scheduler webhook's TLS on the shell-script and Kustomize paths, a reachable Decision Agent (the AI Decision Service is deployed by default). The recommended Helm path needs neither: the chart makes the webhook certificate itself, and the [cluster prerequisites](deploy/helm/hiro-adaptive-platform/README.md#cluster-prerequisites) are their own releases. See [docs/deployment.md](docs/deployment.md) for what each other path needs.
 
 ---
 

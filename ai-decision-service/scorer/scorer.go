@@ -49,8 +49,8 @@ func ScoredResources(profile *placement.AOProfileContext) []string {
 	return resources
 }
 
-// average returns the mean utilisation among the scored resources.
-func average(util map[string]float64) float64 {
+// Average returns the mean utilisation among the scored resources.
+func Average(util map[string]float64) float64 {
 	var sum float64
 	for _, u := range util {
 		sum += u
@@ -61,8 +61,8 @@ func average(util map[string]float64) float64 {
 	return sum / float64(len(util))
 }
 
-// RequestedUtilization is (requested + pod) / allocatable per resource; ok is false when any of it is unknown.
-func RequestedUtilization(node placement.NodeStat,
+// Utilization is (requested + pod) / allocatable per resource; ok is false when any of it is unknown.
+func Utilization(node placement.NodeStat,
 	pod map[string]int64,
 	resources []string) (util map[string]float64, ok bool) {
 	util = make(map[string]float64)
@@ -71,13 +71,17 @@ func RequestedUtilization(node placement.NodeStat,
 		if !found || nr.Requested == nil || nr.Allocatable <= 0 {
 			return nil, false
 		}
-		util[r] = float64(*nr.Requested+pod[r]) / float64(nr.Allocatable)
+		base := *nr.Requested
+		if nr.Used != nil {
+			base = max(base, *nr.Used) // a node busy by usage must not look empty
+		}
+		util[r] = float64(base+pod[r]) / float64(nr.Allocatable)
 	}
 	return util, true
 }
 
-// maxUtil returns the highest utilisation among the scored resources.
-func maxUtil(util map[string]float64) float64 {
+// MaxUtil returns the highest utilisation among the scored resources.
+func MaxUtil(util map[string]float64) float64 {
 	var highest float64
 	for _, u := range util {
 		if u > highest {
@@ -87,22 +91,25 @@ func maxUtil(util map[string]float64) float64 {
 	return highest
 }
 
-// packedScore prefers fuller nodes, but scores 0 above the packed limit.
-func packedScore(util map[string]float64, cfg Config) float64 {
-	highest := maxUtil(util)
-	if highest > cfg.PackedMaxUtil {
-		return 0
+// Allowed reports whether a node may take the pod, for any decider: the pod must fit (util includes it),
+// and under Packed the node must stay within PackedMaxUtil, as Packed fills nodes and needs headroom.
+func Allowed(util map[string]float64, strategy string, cfg Config) bool {
+	limit := 1.0
+	if strategy == string(orchestrationv1alpha1.PlacementStrategyPacked) {
+		limit = cfg.PackedMaxUtil
 	}
-	return 100 * average(util)
+	return MaxUtil(util) <= limit
 }
 
-// balancedScore prefers emptier nodes, minus a penalty when CPU and memory are uneven.
+// packedScore prefers fuller nodes; Score has already dropped nodes over the packed limit.
+func packedScore(util map[string]float64) float64 {
+	return 100 * Average(util)
+}
+
+// balancedScore prefers emptier nodes, minus a penalty when CPU and memory are uneven;
+// Score has already dropped nodes the pod does not fit on.
 func balancedScore(util map[string]float64, cfg Config) float64 {
-	highest := maxUtil(util)
-	if highest > 1 {
-		return 0
-	}
-	score := 100 * (1 - highest)
+	score := 100 * (1 - MaxUtil(util))
 	cpu, cpuFound := util[corev1.ResourceCPU.String()]
 	mem, memFound := util[corev1.ResourceMemory.String()]
 	if cpuFound && memFound {
@@ -115,57 +122,54 @@ func balancedScore(util map[string]float64, cfg Config) float64 {
 	return score
 }
 
-// spreadCounts is how many of the app's pods each zone has, and the highest zone and node counts.
-type spreadCounts struct {
-	zoneCounts       map[string]int
-	highestZoneCount int
-	highestNodeCount int
+// SpreadCounts is how many of the app's pods each zone has, and the highest zone and node counts.
+type SpreadCounts struct {
+	ZoneCounts       map[string]int
+	HighestZoneCount int
+	HighestNodeCount int
 }
 
-// countAppPodsPerZone counts the app's pods per zone;
+// CountAppPodsPerZone counts the app's pods per zone;
 // nodes with unknown appPods or no zone label are skipped for zones.
-func countAppPodsPerZone(nodes []placement.NodeStat, cfg Config) spreadCounts {
-	counts := spreadCounts{
-		zoneCounts: make(map[string]int),
+func CountAppPodsPerZone(nodes []placement.NodeStat, cfg Config) SpreadCounts {
+	counts := SpreadCounts{
+		ZoneCounts: make(map[string]int),
 	}
 	for _, node := range nodes {
 		appPods := node.AppPods
 		if appPods == nil {
 			continue
 		}
-		counts.highestNodeCount = max(counts.highestNodeCount, *appPods)
+		counts.HighestNodeCount = max(counts.HighestNodeCount, *appPods)
 		zone := node.Labels[cfg.ZoneLabel]
 		if zone != "" {
-			counts.zoneCounts[zone] += *appPods
-			counts.highestZoneCount = max(counts.highestZoneCount, counts.zoneCounts[zone])
+			counts.ZoneCounts[zone] += *appPods
+			counts.HighestZoneCount = max(counts.HighestZoneCount, counts.ZoneCounts[zone])
 		}
 	}
 	return counts
 }
 
-// spreadScore prefers nodes and zones with fewer of the app's pods, with Balanced as a tie-break.
-func spreadScore(node placement.NodeStat, util map[string]float64, counts spreadCounts, cfg Config) float64 {
-	if maxUtil(util) > 1 {
-		return 0
-	}
-
+// spreadScore prefers nodes and zones with fewer of the app's pods, with Balanced as a tie-break;
+// Score has already dropped nodes the pod does not fit on.
+func spreadScore(node placement.NodeStat, util map[string]float64, counts SpreadCounts, cfg Config) float64 {
 	var nodePart float64
 	if node.AppPods == nil {
 		nodePart = cfg.UnknownScore
-	} else if counts.highestNodeCount == 0 {
+	} else if counts.HighestNodeCount == 0 {
 		nodePart = 100
 	} else {
-		nodePart = 100 * (1 - float64(*node.AppPods)/float64(counts.highestNodeCount))
+		nodePart = 100 * (1 - float64(*node.AppPods)/float64(counts.HighestNodeCount))
 	}
 
 	var zonePart float64
 	zone := node.Labels[cfg.ZoneLabel]
 	if zone == "" {
 		zonePart = nodePart
-	} else if counts.highestZoneCount == 0 {
+	} else if counts.HighestZoneCount == 0 {
 		zonePart = 100
 	} else {
-		zonePart = 100 * (1 - float64(counts.zoneCounts[zone])/float64(counts.highestZoneCount))
+		zonePart = 100 * (1 - float64(counts.ZoneCounts[zone])/float64(counts.HighestZoneCount))
 	}
 
 	zoneWeight := cfg.SpreadZoneWeight
@@ -181,7 +185,7 @@ func Score(req placement.DecisionRequest, cfg Config) ([]placement.NodeScore, st
 	strategy := Strategy(req.AOProfile)
 	pod := PodRequests(req.Pod)
 	resources := ScoredResources(req.AOProfile)
-	counts := countAppPodsPerZone(req.NodeStats, cfg)
+	counts := CountAppPodsPerZone(req.NodeStats, cfg)
 
 	nodeScores := make([]placement.NodeScore, 0, len(req.NodeStats))
 	var bestNodeScore float64
@@ -191,13 +195,15 @@ func Score(req placement.DecisionRequest, cfg Config) ([]placement.NodeScore, st
 			continue // not a target; rebalance requests list it only so the decider sees every pod's node
 		}
 		var score float64
-		util, ok := RequestedUtilization(nodeStat, pod, resources)
+		util, ok := Utilization(nodeStat, pod, resources)
 		if !ok {
 			score = cfg.UnknownScore
+		} else if !Allowed(util, strategy, cfg) {
+			score = 0
 		} else {
 			switch strategy {
 			case string(orchestrationv1alpha1.PlacementStrategyPacked):
-				score = packedScore(util, cfg)
+				score = packedScore(util)
 			case string(orchestrationv1alpha1.PlacementStrategySpread):
 				score = spreadScore(nodeStat, util, counts, cfg)
 			default:

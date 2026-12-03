@@ -66,6 +66,13 @@ ai-decision-service/                   # Separate Go module (own go.mod); decide
     config.go                          # Scorer defaults + Validate
     scorer.go                          # Packed / Balanced / Spread node scoring (pure, deterministic)
     scorer_test.go                     # Table tests + benchmark
+  model/                               # Decision models, one adapter per API, not per model (see docs/decision-models.md)
+    decider.go                         # Placement/RebalanceDecider interfaces + one factory per flow (provider → adapter)
+    config.go                          # Model defaults + Validate
+    http.go                            # postJSON: the one HTTP call every adapter makes (JSON, API key, status)
+    kev_model.go                       # Kev adapter (System One API)
+    kev_model.md                       # Kev wiring, how it works, accuracy, gaps, next steps
+    openai_model.go                    # openai-compatible adapter: any OpenAI-style LLM, settings only
   Dockerfile                           # Build context: repo root
   go.mod                               # Imports the root module's pkg/placement contract (replace => ../)
 config/
@@ -118,8 +125,9 @@ deploy/                                # Everything deployment — see deploy/RE
     ai_decision_service.yaml           # In-cluster AI Decision Service (Deployment + Service)
   helm/
     hiro-adaptive-platform/            # Umbrella chart: operator (dist/chart subchart) + webhook +
-                                       # scheduler plugin/extender + mock agent or AI Decision Service +
-                                       # prerequisites
+                                       # scheduler plugin/extender + mock agent or AI Decision Service
+    prerequisites/                     # helmfile.yaml: cert-manager, metrics-server, kube-prometheus-stack,
+                                       # each its own release, plus our values for each
 demo/
   lib/demo_common.sh                   # Helpers shared by both demo scripts
   demo_rebalance_with_ai_decision_service.sh  # Selectable scenarios against the real AI Decision Service,

@@ -371,8 +371,8 @@ helm-platform-template-check: ## Regression-check helm lint/template across repr
 		--set webhook.enable=true --set scheduler.mode=plugin \
 		--set scheduler.plugin.image.tag=v0.1.0 \
 		--set aiDecisionService.enable=true \
-		--set prerequisites.metricsServer.enable=true \
-		--set prerequisites.prometheus.enable=true; \
+		--set hiro-operator.prometheus.enabled=true \
+		--set scheduler.plugin.metrics.serviceMonitor.enabled=true; \
 	if [ "$$fail" -ne 0 ]; then \
 		echo ""; echo "helm-platform-template-check: one or more combinations FAILED (see above)."; \
 		exit 1; \

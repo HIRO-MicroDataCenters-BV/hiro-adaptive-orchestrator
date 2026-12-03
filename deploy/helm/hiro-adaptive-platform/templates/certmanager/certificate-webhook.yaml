@@ -15,4 +15,11 @@ spec:
     kind: Issuer
     name: {{ .Release.Name }}-selfsigned-issuer
   secretName: webhook-server-cert
+  # Helm's ownership marks, so switching back to webhook.tls.mode=helm adopts this Secret instead of failing.
+  secretTemplate:
+    labels:
+      app.kubernetes.io/managed-by: Helm
+    annotations:
+      meta.helm.sh/release-name: {{ .Release.Name }}
+      meta.helm.sh/release-namespace: {{ .Release.Namespace }}
 {{- end }}

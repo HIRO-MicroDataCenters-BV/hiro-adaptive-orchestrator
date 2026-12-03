@@ -36,14 +36,45 @@
 #                         Set only one of the two to true; the chart points the
 #                         operator at it. Both false: an external agent at
 #                         hiro-operator.config.DECISION_AGENT_URL.
+#
+# ─── Models for the AI Decision Service ──────────────────────────────────────
+# Passed to the service as is (see docs/decision-models.md). An empty provider
+# leaves that flow's model off: the scorer or the rules answer. (default: empty)
+#
+#   AI_DECISION_SERVICE_MODEL_PROVIDER            Placement model, e.g. kev
+#   AI_DECISION_SERVICE_MODEL_BASE_URL            Its address, as seen from the cluster
+#   AI_DECISION_SERVICE_MODEL_PATH                Its API path, e.g. /v1/systemone
+#   AI_DECISION_SERVICE_MODEL_NAME                Model name sent with each call, e.g. kev-latest
+#   AI_DECISION_SERVICE_MODEL_REASONING_EFFORT    openai-compatible only, e.g. none so a thinking LLM answers in time
+#   AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER  Rebalance model
+#   AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL  Its address
+#   AI_DECISION_SERVICE_REBALANCE_MODEL_PATH      Its API path
+#   AI_DECISION_SERVICE_REBALANCE_MODEL_NAME      Model name sent with each call
+#   AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT  The same, for rebalance
+#
+# For a model on the host, the address depends on the setup: host.docker.internal
+# on Docker Desktop (macOS, Windows), the kind network's gateway IP on Linux.
 #   DEPLOY_SAMPLES        nginx + OrchestrationProfile samples from config/samples/,
 #                         applied with kubectl after Helm, never Helm-owned (default: true)
-#   DEPLOY_PROMETHEUS     Bundle kube-prometheus-stack and turn on both
-#                         ServiceMonitors, so the hiro_* metrics are actually
-#                         scraped instead of just exposed      (default: false)
-#   DEPLOY_METRICS_SERVER Bundle metrics-server: live node and pod usage for the
-#                         CPU/Memory triggers and each decision request. Set
-#                         false if the cluster already runs one (default: true)
+#   DEPLOY_CERT_MANAGER   Install cert-manager as its own release, before this
+#                         one, and take the webhook's TLS cert from it instead
+#                         of the chart's own (plugin mode only) (default: false)
+#   DEPLOY_PROMETHEUS     Install kube-prometheus-stack as its own release, before
+#                         this one, and turn on both ServiceMonitors, so the
+#                         hiro_* metrics are actually scraped instead of just
+#                         exposed. Switching it on later is a plain upgrade.
+#                         Set false to use your own Prometheus (default: false)
+#   DEPLOY_METRICS_SERVER Install metrics-server as its own release, after this
+#                         one: live node and pod usage for the CPU/Memory
+#                         triggers and each decision request. Set false if the
+#                         cluster already runs one             (default: true)
+#   PREREQUISITES_HELMFILE  The helmfile listing those releases: chart, version,
+#                         repo, namespace, values (default:
+#                         deploy/helm/prerequisites/helmfile.yaml)
+#   PROMETHEUS_URL        Prometheus for each container's usage over a window in
+#                         rebalance requests. With DEPLOY_PROMETHEUS=true it's
+#                         filled in from the installed one; set it for your own,
+#                         e.g. http://prometheus-server.monitoring.svc (default: empty)
 #   OTLP_ENDPOINT         OTLP gRPC collector for traces, e.g.
 #                         alloy.observability.svc:4317. Empty disables tracing
 #                         entirely — nothing is exported       (default: empty)
@@ -107,10 +138,25 @@ AI_DS_PORT=${AI_DS_PORT:-8080}
 USE_MOCK_AGENT=${USE_MOCK_AGENT:-false}
 USE_AI_DECISION_SERVICE=${USE_AI_DECISION_SERVICE:-true}
 DEPLOY_SAMPLES=${DEPLOY_SAMPLES:-true}
+DEPLOY_CERT_MANAGER=${DEPLOY_CERT_MANAGER:-false}
 DEPLOY_PROMETHEUS=${DEPLOY_PROMETHEUS:-false}
 DEPLOY_METRICS_SERVER=${DEPLOY_METRICS_SERVER:-true}
+PROMETHEUS_URL=${PROMETHEUS_URL:-}
+PREREQUISITES_HELMFILE=${PREREQUISITES_HELMFILE:-${REPO_ROOT}/deploy/helm/prerequisites/helmfile.yaml}
 OTLP_ENDPOINT=${OTLP_ENDPOINT:-}
 SCHEDULER_MODE=${SCHEDULER_MODE:-plugin}
+
+# Model settings for the AI Decision Service; an empty provider leaves that flow's model off.
+AI_DECISION_SERVICE_MODEL_PROVIDER=${AI_DECISION_SERVICE_MODEL_PROVIDER:-}
+AI_DECISION_SERVICE_MODEL_BASE_URL=${AI_DECISION_SERVICE_MODEL_BASE_URL:-}
+AI_DECISION_SERVICE_MODEL_PATH=${AI_DECISION_SERVICE_MODEL_PATH:-}
+AI_DECISION_SERVICE_MODEL_NAME=${AI_DECISION_SERVICE_MODEL_NAME:-}
+AI_DECISION_SERVICE_MODEL_REASONING_EFFORT=${AI_DECISION_SERVICE_MODEL_REASONING_EFFORT:-}
+AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER=${AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER:-}
+AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL=${AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL:-}
+AI_DECISION_SERVICE_REBALANCE_MODEL_PATH=${AI_DECISION_SERVICE_REBALANCE_MODEL_PATH:-}
+AI_DECISION_SERVICE_REBALANCE_MODEL_NAME=${AI_DECISION_SERVICE_REBALANCE_MODEL_NAME:-}
+AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT=${AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT:-}
 KIND_KUBECONFIG_PATH="${REPO_ROOT}/.kind-kubeconfig-${KIND_CLUSTER_NAME}.yaml"
 
 # These two Services each carry a unique app.kubernetes.io/component, so a
@@ -182,7 +228,12 @@ print_config() {
   fi
   echo "Mock agent           : $USE_MOCK_AGENT"
   echo "AI Decision Service  : $USE_AI_DECISION_SERVICE"
+  if [ "$USE_AI_DECISION_SERVICE" = "true" ]; then
+    echo "  Placement model    : ${AI_DECISION_SERVICE_MODEL_PROVIDER:-off}"
+    echo "  Rebalance model    : ${AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER:-off}"
+  fi
   echo "Samples              : $DEPLOY_SAMPLES"
+  echo "Cert-manager         : $DEPLOY_CERT_MANAGER"
   echo "Prometheus           : $DEPLOY_PROMETHEUS"
   echo "Metrics server       : $DEPLOY_METRICS_SERVER"
   echo "Tracing endpoint    : ${OTLP_ENDPOINT:-<none>}"
@@ -195,7 +246,7 @@ print_config() {
 
 check_prerequisites() {
   step "Checking required binaries"
-  for cmd in kind kubectl docker helm kubebuilder; do
+  for cmd in kind kubectl docker helm helmfile kubebuilder; do
     command -v "$cmd" >/dev/null || { echo "ERROR: '$cmd' not found in PATH." >&2; exit 1; }
     echo "  [ok] $cmd -> $(command -v "$cmd")"
   done
@@ -309,11 +360,27 @@ load_images_into_kind() {
   fi
 }
 
-# One install: operator, scheduler (plugin or extender), webhook and the rest
-# come up together. Everything that used to need a second pass is computed by
-# the chart itself — the PlacementServer URL from the release name, the webhook
-# certificate generated in-chart, ENABLE_WEBHOOKS / HIRO_SCHEDULER_NAME derived
-# from the same flags — so this is just values.
+# Installs the switched-on cluster prerequisites from $PREREQUISITES_HELMFILE that go $1 (before|after) the platform.
+deploy_prerequisites() {
+  local switch selectors=""
+  for switch in DEPLOY_CERT_MANAGER DEPLOY_PROMETHEUS DEPLOY_METRICS_SERVER; do
+    if [ "${!switch}" = "true" ]; then
+      selectors="$selectors --selector order=$1,switch=$switch"
+    fi
+  done
+  [ -n "$selectors" ] || return 0
+  step "Deploying the cluster prerequisites that go $1 the platform (helmfile)"
+  # shellcheck disable=SC2086 # one word per selector
+  if ! helmfile --file "$PREREQUISITES_HELMFILE" $selectors --allow-no-matching-release sync; then
+    echo "A cluster prerequisite failed. If the error says \"exists and cannot be imported\", the cluster already has it;" >&2
+    echo "the error names its owner. Another install: set its DEPLOY_* to false to use that one." >&2
+    echo "Owner ${HELM_PLATFORM_RELEASE}: a leftover from this repo's old bundled chart; take it over once with" >&2
+    echo "  helmfile --file ${PREREQUISITES_HELMFILE} --selector name=<release> sync --take-ownership" >&2
+    exit 1
+  fi
+}
+
+# Installs the whole platform in one helm run; the chart derives the rest (PlacementServer URL, webhook cert).
 deploy_stack() {
   step "Deploying deploy/helm/hiro-adaptive-platform (single helm run)"
 
@@ -323,9 +390,8 @@ deploy_stack() {
       --set hiro-operator.manager.image.tag=${OPERATOR_TAG} \
       --set hiro-operator.manager.image.pullPolicy=IfNotPresent \
       --set hiro-operator.metrics.port=${OPERATOR_METRICS_PORT} \
-      --set prerequisites.prometheus.enable=${DEPLOY_PROMETHEUS} \
-      --set prerequisites.metricsServer.enable=${DEPLOY_METRICS_SERVER} \
-      --set hiro-operator.prometheus.enabled=${DEPLOY_PROMETHEUS}"
+      --set hiro-operator.prometheus.enabled=${DEPLOY_PROMETHEUS} \
+      ${PROMETHEUS_URL:+--set-string hiro-operator.config.PROMETHEUS_URL=${PROMETHEUS_URL}}"
 
   # Settings are keys of one map, so a single --set changes one of them.
   if [ -n "$OTLP_ENDPOINT" ]; then
@@ -343,6 +409,9 @@ deploy_stack() {
       --set scheduler.plugin.metrics.port=${SCHEDULER_METRICS_PORT} \
       --set scheduler.plugin.metrics.serviceMonitor.enabled=${DEPLOY_PROMETHEUS} \
       --set webhook.enable=true"
+      if [ "$DEPLOY_CERT_MANAGER" = "true" ]; then
+        scheduler_args="${scheduler_args} --set webhook.tls.mode=certManager"
+      fi
       if [ -n "$OTLP_ENDPOINT" ]; then
         tracing_args="${tracing_args} \
       --set scheduler.plugin.tracing.endpoint=${OTLP_ENDPOINT} \
@@ -363,13 +432,24 @@ deploy_stack() {
   fi
 
   if [ "$USE_AI_DECISION_SERVICE" = "true" ]; then
+    # Each model setting is passed only when it is set, so an empty one never overrides values.yaml.
     ai_ds_args="\
       --set aiDecisionService.enable=true \
       --set aiDecisionService.image.repository=${AI_DS_REPO} \
       --set aiDecisionService.image.tag=${AI_DS_TAG} \
       --set aiDecisionService.image.pullPolicy=IfNotPresent \
       --set aiDecisionService.serviceName=${AI_DS_SERVICE_NAME} \
-      --set aiDecisionService.port=${AI_DS_PORT}"
+      --set aiDecisionService.port=${AI_DS_PORT} \
+      ${AI_DECISION_SERVICE_MODEL_PROVIDER:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_PROVIDER=${AI_DECISION_SERVICE_MODEL_PROVIDER}} \
+      ${AI_DECISION_SERVICE_MODEL_BASE_URL:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_BASE_URL=${AI_DECISION_SERVICE_MODEL_BASE_URL}} \
+      ${AI_DECISION_SERVICE_MODEL_PATH:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_PATH=${AI_DECISION_SERVICE_MODEL_PATH}} \
+      ${AI_DECISION_SERVICE_MODEL_NAME:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_NAME=${AI_DECISION_SERVICE_MODEL_NAME}} \
+      ${AI_DECISION_SERVICE_MODEL_REASONING_EFFORT:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_MODEL_REASONING_EFFORT=${AI_DECISION_SERVICE_MODEL_REASONING_EFFORT}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER=${AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL=${AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_PATH:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_PATH=${AI_DECISION_SERVICE_REBALANCE_MODEL_PATH}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_NAME:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_NAME=${AI_DECISION_SERVICE_REBALANCE_MODEL_NAME}} \
+      ${AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT:+--set-string aiDecisionService.config.AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT=${AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT}}"
   else
     ai_ds_args="--set aiDecisionService.enable=false"
   fi
@@ -471,10 +551,30 @@ operator_sa_name() {
     -o jsonpath='{.items[0].spec.template.spec.serviceAccountName}' 2>/dev/null || true
 }
 
-# Which ServiceAccount the chart should grant /metrics read access to. Bundled
-# Prometheus grants itself, so nothing is needed there.
+# Fills PROMETHEUS_URL from the Prometheus just installed; the Prometheus Operator names its Service
+# prometheus-operated and creates it a few seconds after the release, hence the retries.
+resolve_prometheus_url() {
+  if [ -n "$PROMETHEUS_URL" ] || [ "$DEPLOY_PROMETHEUS" != "true" ]; then
+    return 0
+  fi
+  local found=""
+  for _ in $(seq 1 10); do
+    found=$(kubectl get svc -A --field-selector metadata.name=prometheus-operated -o jsonpath=\
+'{range .items[*]}http://{.metadata.name}.{.metadata.namespace}.svc:{.spec.ports[?(@.name=="web")].port}{"\n"}{end}')
+    [ -n "$found" ] && break
+    sleep 3
+  done
+  case "$found" in
+    "") echo "  WARNING: no prometheus-operated Service appeared; set PROMETHEUS_URL for usage history." ;;
+    *$'\n'*) echo "  WARNING: several Prometheus found; set PROMETHEUS_URL to one of:"; echo "$found" ;;
+    *) PROMETHEUS_URL="$found" ;;
+  esac
+}
+
+# Which ServiceAccount the chart should grant /metrics read access to. The
+# monitoring release's Prometheus grants itself, so nothing is needed there.
 resolve_metrics_reader() {
-  # Prometheus (bundled) grants itself, so no reader is needed there.
+  # Its ClusterRole already allows GET /metrics, from any namespace.
   if [ "$DEPLOY_PROMETHEUS" = "true" ] && [ -z "$METRICS_READER_SA" ]; then
     return
   fi
@@ -507,7 +607,9 @@ print_summary() {
   case "$SCHEDULER_MODE" in
     plugin)
       echo -e "\033[32m    Scheduler plugin  : deployed  (schedulerName: $SCHED_NAME)\033[0m"
-      echo -e "\033[32m    Webhook           : deployed  (TLS generated by the chart)\033[0m"
+      local tls="generated by the chart"
+      if [ "$DEPLOY_CERT_MANAGER" = "true" ]; then tls="from cert-manager"; fi
+      echo -e "\033[32m    Webhook           : deployed  (TLS ${tls})\033[0m"
       ;;
     extender)
       echo -e "\033[32m    Scheduler extender: deployed  (patched kube-scheduler, all pods)\033[0m"
@@ -526,6 +628,8 @@ print_summary() {
   fi
   if [ "$USE_AI_DECISION_SERVICE" = "true" ]; then
     echo -e "\033[32m    AI Decision Service: deployed  (service/$AI_DS_SERVICE_NAME:$AI_DS_PORT)\033[0m"
+    echo -e "\033[32m      ├─ placement model: ${AI_DECISION_SERVICE_MODEL_PROVIDER:-off (the scorer answers)}\033[0m"
+    echo -e "\033[32m      ├─ rebalance model: ${AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER:-off (the rules answer)}\033[0m"
     echo -e "\033[32m      └─ decision log: kubectl logs -n $HELM_NAMESPACE deploy/$AI_DS_SERVICE_NAME -f\033[0m"
   else
     echo -e "\033[33m    AI Decision Service: not deployed\033[0m"
@@ -548,7 +652,12 @@ print_summary() {
   if [ "$DEPLOY_METRICS_SERVER" = "true" ]; then
     echo -e "\033[32m    Metrics server    : deployed  (live usage: kubectl top nodes)\033[0m"
   else
-    echo -e "\033[33m    Metrics server    : not bundled  (cluster's own, or usage left empty)\033[0m"
+    echo -e "\033[33m    Metrics server    : not installed  (cluster's own, or usage left empty)\033[0m"
+  fi
+  if [ -n "$PROMETHEUS_URL" ]; then
+    echo -e "\033[32m    Usage history     : ${PROMETHEUS_URL}  (cpuP95, memoryMax, cpuThrottled per container)\033[0m"
+  else
+    echo -e "\033[33m    Usage history     : off  (set PROMETHEUS_URL, or DEPLOY_PROMETHEUS=true)\033[0m"
   fi
   if [ -n "$OTLP_ENDPOINT" ]; then
     echo -e "\033[32m    Tracing           : on  ($OTLP_ENDPOINT)\033[0m"
@@ -675,7 +784,7 @@ print_scrape_and_tracing_guide() {
 
   if [ "$DEPLOY_PROMETHEUS" != "true" ]; then
     print_subhead "Scraping — metrics are exposed but nothing collects them"
-    echo "      Bundled kube-prometheus-stack:"
+    echo "      kube-prometheus-stack as its own release (deploy/helm/prerequisites/helmfile.yaml):"
     echo "        DEPLOY_PROMETHEUS=true deploy/scripts/deploy_full_stack_with_helm.sh deploy"
     echo ""
     echo "      Or your own Prometheus:"
@@ -720,7 +829,10 @@ run_deploy() {
   build_ai_decision_service_image
   load_images_into_kind
   resolve_metrics_reader
+  deploy_prerequisites before
+  resolve_prometheus_url
   deploy_stack
+  deploy_prerequisites after
   restart_built_images
   resolve_placement_server_url
   if [ "$GRANT_OPERATOR_SA" = "true" ]; then
@@ -754,6 +866,8 @@ run_clean() {
   make -C "$REPO_ROOT" helm-platform-uninstall \
     HELM_NAMESPACE="$HELM_NAMESPACE" \
     HELM_PLATFORM_RELEASE="$HELM_PLATFORM_RELEASE"
+  echo "  Kept the cluster prerequisites, each its own release (helm list -A shows them);"
+  echo "  remove one with: helm uninstall <release> -n <namespace>"
 
   echo ""
   echo "  Kind cluster '$KIND_CLUSTER_NAME' is still running — redeploy with:"

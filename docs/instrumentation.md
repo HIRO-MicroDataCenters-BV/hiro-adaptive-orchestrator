@@ -223,8 +223,8 @@ helm upgrade <release> deploy/helm/hiro-adaptive-platform -n <namespace> --reuse
 
 The same single grant covers **both** endpoints — the operator and kube-scheduler check the same
 nonResourceURL. `deploy/scripts/deploy_full_stack_with_helm.sh` sets this to the operator's own
-ServiceAccount automatically (unless `DEPLOY_PROMETHEUS=true`, where the bundled Prometheus
-already grants itself) and prints ready-to-run commands.
+ServiceAccount automatically (unless `DEPLOY_PROMETHEUS=true`, where the kube-prometheus-stack
+release already grants itself) and prints ready-to-run commands.
 
 Then port-forward and scrape by hand:
 

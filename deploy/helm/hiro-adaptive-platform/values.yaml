@@ -2,57 +2,10 @@
 ## ║  hiro-adaptive-platform — umbrella chart values                     ║
 ## ╚═════════════════════════════════════════════════════════════════════╝
 ##
-## A top-level key matching a Chart.yaml alias (hiro-operator,
-## cert-manager, metrics-server, prometheus) is passthrough config for
-## that subchart. Everything else belongs to this chart's templates/.
-
-## ╔═════════════════════════════════════════════════════════════════════╗
-## ║  PREREQUISITES · bundled subcharts, all off by default              ║
-## ╚═════════════════════════════════════════════════════════════════════╝
-## Cluster-wide infra this stack can use — bundled here only for
-## convenience on a demo/Kind cluster, off by default. Production posture:
-## install these yourself, shared across the cluster. `helm uninstall` on
-## this release removes anything bundled here too.
-prerequisites:
-  # Only for webhook.tls.mode=certManager, and then install it BEFORE this
-  # release (its CRDs can't be created in the same install as the Issuer and
-  # Certificate that use them) — the default webhook.tls.mode=helm needs none.
-  certManager:
-    enable: false
-  # Powers the rebalance engine's CPU/Memory pressure triggers.
-  metricsServer:
-    enable: false
-  # Lets a Prometheus instance scrape this stack's metrics.
-  prometheus:
-    enable: false
-
-## ─── cert-manager ─────────────────────────────────────────────────────
-## Passthrough config for the three above — harmless while the matching
-## prerequisites.* stays off. The enable flags live in prerequisites, not
-## here, because cert-manager's chart schema rejects unknown keys like
-## "enable".
-cert-manager:
-  # cert-manager's chart doesn't install its own CRDs by default.
-  crds:
-    enabled: true
-
-## ─── metrics-server ───────────────────────────────────────────────────
-metrics-server:
-  # Kind/minikube/k3d only — kubelet certs aren't trusted there.
-  args:
-    - --kubelet-insecure-tls
-
-## ─── prometheus · kube-prometheus-stack ───────────────────────────────
-prometheus:
-  prometheus:
-    prometheusSpec:
-      # Empty selectors = scrape ServiceMonitors everywhere, not just ones
-      # with this release's Helm labels (needed to see the operator's own).
-      # serviceMonitorSelectorNilUsesHelmValues must also be false, or this
-      # chart treats an empty {} as "unset" and auto-generates one anyway.
-      serviceMonitorSelectorNilUsesHelmValues: false
-      serviceMonitorSelector: {}
-      serviceMonitorNamespaceSelector: {}
+## The top-level key hiro-operator is passthrough config for the operator
+## subchart (its Chart.yaml alias). Everything else belongs to this chart's
+## templates/. Cluster prerequisites (cert-manager, metrics-server,
+## Prometheus) are their own releases: deploy/helm/prerequisites/helmfile.yaml.
 
 ## ╔═════════════════════════════════════════════════════════════════════╗
 ## ║  HIRO-OPERATOR · the operator, via the dist/chart subchart          ║
@@ -77,8 +30,9 @@ hiro-operator:
     # otherwise the chart sets it from the enabled one's serviceName/port.
     DECISION_AGENT_URL: http://mock-decision-agent:8080
     DECISION_AGENT_PATH: /api/v1/agent/placement/decision
-    # Limit on every AI agent call, placement and rebalance; must be less than
+    # Limit on each placement call to the AI agent; must be less than
     # PLACEMENT_SERVER_REQUEST_TIMEOUT, or the operator won't start.
+    # Rebalance calls use REBALANCE_DECISION_TIMEOUT instead.
     DECISION_AGENT_TIMEOUT: 8s
     # PlacementServer — this operator's scoring endpoint, called by the
     # scheduler plugin/extender (see scheduler: below). The Service is
@@ -116,6 +70,13 @@ hiro-operator:
     REBALANCE_HISTORY_MAX_ENTRIES: "20"
     REBALANCE_HISTORY_MESSAGE_MAX: "200"
 
+    # Each container's usage over the window in rebalance requests (cpuP95, memoryMax, cpuThrottled),
+    # from this Prometheus; empty leaves it off. deploy_full_stack_with_helm.sh fills it in when it
+    # installs Prometheus. The window also bounds which OOM kills count; the timeout covers all queries.
+    PROMETHEUS_URL: ""
+    REBALANCE_USAGE_WINDOW: 24h
+    PROMETHEUS_TIMEOUT: 3s
+
     # Detection: how often triggers are checked, and when a stuck cycle is force-ended.
     REBALANCE_DETECTION_INTERVAL: 30s
     REBALANCE_NODE_PRESSURE_THRESHOLD: "0.90"
@@ -123,7 +84,8 @@ hiro-operator:
     REBALANCE_MIN_PENDING_POD_AGE: 10s
 
     # AI call: how long to wait, and the minimum improvement worth acting on.
-    REBALANCE_DECISION_TIMEOUT: 5s
+    # The wait covers the model reviewing every pod, so size it for the largest app.
+    REBALANCE_DECISION_TIMEOUT: 60s
     REBALANCE_IMPROVEMENT_THRESHOLD: "20"
 
     # Move: placement-bias lifetime, replacement-pod wait, cluster-wide moves per minute.
@@ -285,8 +247,8 @@ scheduler:
 ## hiro-operator.config (OTEL_*) and scheduler.plugin.tracing.
 observability:
   ## ServiceAccounts allowed to GET /metrics, as "namespace:serviceaccount".
-  ## Empty means nothing can read either endpoint. The bundled Prometheus
-  ## (prerequisites.prometheus) already grants itself this.
+  ## Empty means nothing can read either endpoint. The kube-prometheus-stack
+  ## from deploy/helm/prerequisites/helmfile.yaml already grants itself this.
   metricsReaders: []
   ## Also allow the operator's own ServiceAccount to read /metrics — handy for
   ## curling the endpoints by hand with a token from `kubectl create token`.
@@ -326,6 +288,14 @@ aiDecisionService:
     repository: ghcr.io/hiro-microdatacenters-bv/hiro-adaptive-orchestrator/ai-decision-service
     tag: v0.1.0
     pullPolicy: IfNotPresent
+  # API key for a hosted model, one per flow, read from an existing Secret; never put a key under `config`.
+  # An empty name means no key, as for a model running in the cluster or on your machine.
+  modelApiKeySecret:
+    name: ""
+    key: api-key
+  rebalanceModelApiKeySecret:
+    name: ""
+    key: api-key
   # Extra AI_DECISION_SERVICE_* settings; the port is set from `port` above.
   config:
     # Log level: debug, info, warn or error. debug adds the full request body.
@@ -343,12 +313,29 @@ aiDecisionService:
     AI_DECISION_SERVICE_SCORER_ZONE_LABEL: topology.kubernetes.io/zone
     AI_DECISION_SERVICE_SCORER_UNKNOWN_SCORE: "50"
 
-    # Model for placement: provider "" = off (the scorer answers), "kev" = Kev's System One API.
-    AI_DECISION_SERVICE_MODEL_PROVIDER: "kev"
-    AI_DECISION_SERVICE_MODEL_BASE_URL: http://host.docker.internal:8009
-    AI_DECISION_SERVICE_MODEL_PATH: /v1/systemone
-    AI_DECISION_SERVICE_MODEL_NAME: kev-latest
+    # Models are off by default, so the chart works on any cluster. To turn one on, set its provider,
+    # address, path and name; see docs/decision-models.md.
+
+    # Model for placement: provider "" = off (the scorer answers), 
+    # "kev" = Kev's System One API,
+    # "openai-compatible" = any OpenAI-style LLM.
+    AI_DECISION_SERVICE_MODEL_PROVIDER: ""
+    AI_DECISION_SERVICE_MODEL_BASE_URL: ""
+    AI_DECISION_SERVICE_MODEL_PATH: ""
+    AI_DECISION_SERVICE_MODEL_NAME: ""
+    # openai-compatible only: "" = not sent; "none" turns a thinking LLM's thinking off, so it answers in time.
+    AI_DECISION_SERVICE_MODEL_REASONING_EFFORT: ""
+    # Must stay under the operator's DECISION_AGENT_TIMEOUT, so the scorer can still answer in time.
     AI_DECISION_SERVICE_MODEL_TIMEOUT: 5000ms
+
+    # Model for rebalance: provider "" = off (the rules answer). Separate from placement's, so each flow can use its own.
+    # Its timeout must stay under the operator's REBALANCE_DECISION_TIMEOUT, so the rules can still answer in time.
+    AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER: ""
+    AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL: ""
+    AI_DECISION_SERVICE_REBALANCE_MODEL_PATH: ""
+    AI_DECISION_SERVICE_REBALANCE_MODEL_NAME: ""
+    AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT: ""
+    AI_DECISION_SERVICE_REBALANCE_MODEL_TIMEOUT: 30s
 
     # Rebalance rules: EAO data older than this is ignored.
     AI_DECISION_SERVICE_REBALANCE_EAO_STALE_AFTER: 5m

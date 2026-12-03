@@ -38,7 +38,7 @@ Prefer `clean` over `destroy` in extender mode: the chart's kube-scheduler resto
 `pre-delete` hook, so only a Helm uninstall reverts the patch. The `OrchestrationProfile` CRD is
 annotated `helm.sh/resource-policy: keep`, so it and any profiles you created survive a `clean`.
 
-Deploys everything — operator, webhook, scheduler (plugin or extender), AI Decision Service or mock agent, optional bundled prerequisites — as one Helm release via the umbrella chart at `deploy/helm/hiro-adaptive-platform`, against a local Kind cluster. Creates (or reuses) the Kind cluster, builds the operator, scheduler-plugin and AI Decision Service images, loads them straight into the cluster (no registry needed), deploys everything with one `helm upgrade --install`, health-checks the result, and finally applies the samples with `kubectl apply -k config/samples/` (outside Helm, since other repos create the same sample apps).
+Deploys everything — operator, webhook, scheduler (plugin or extender), AI Decision Service or mock agent — as one Helm release via the umbrella chart at `deploy/helm/hiro-adaptive-platform`, against a local Kind cluster, plus the switched-on [cluster prerequisites](../deploy/helm/hiro-adaptive-platform/README.md#cluster-prerequisites) as their own releases. Creates (or reuses) the Kind cluster, builds the operator, scheduler-plugin and AI Decision Service images, loads them straight into the cluster (no registry needed), installs the prerequisites with helmfile and the stack with one `helm upgrade --install`, health-checks the result, and finally applies the samples with `kubectl apply -k config/samples/` (outside Helm, since other repos create the same sample apps).
 
 **No `GITHUB_PAT_TOKEN` or registry needed** — images build locally and load directly into Kind. This is the one deploy path in this document that doesn't require a GHCR token.
 
@@ -59,14 +59,18 @@ always matches what was deployed:
 | `USE_MOCK_AGENT` | `false` | Deploy the bundled mock decision agent (needed by `demo/demo_rebalance_with_mock_agent.sh`) |
 | `USE_AI_DECISION_SERVICE` | `true` | Deploy the bundled AI Decision Service (needed by `demo/demo_rebalance_with_ai_decision_service.sh`). Set only one of the two agents to `true`; the chart points the operator at it. Both `false`: an external agent at `hiro-operator.config.DECISION_AGENT_URL` |
 | `DEPLOY_SAMPLES` | `true` | Apply the nginx + `OrchestrationProfile` samples from `config/samples/` with kubectl after Helm. `clean` deletes only the sample profiles, not the shared nginx apps |
-| `DEPLOY_PROMETHEUS` | `false` | Bundle kube-prometheus-stack and turn on both ServiceMonitors, so the `hiro_*` metrics are scraped rather than just exposed |
-| `DEPLOY_METRICS_SERVER` | `true` | Bundle metrics-server, which gives the CPU/Memory triggers and each decision request live node and pod usage. Set `false` if the cluster already runs one |
+| `DEPLOY_CERT_MANAGER` | `false` | Install cert-manager as its own release, before the stack, and take the webhook's TLS certificate from it (plugin mode only) |
+| `DEPLOY_PROMETHEUS` | `false` | Install kube-prometheus-stack as its own release, before the stack, and turn on both ServiceMonitors, so the `hiro_*` metrics are scraped rather than just exposed. Leave `false` if the cluster already has a Prometheus operator |
+| `DEPLOY_METRICS_SERVER` | `true` | Install metrics-server as its own release, after the stack, which gives the CPU/Memory triggers and each decision request live node and pod usage. Set `false` if the cluster already runs one |
+| `PREREQUISITES_HELMFILE` | `deploy/helm/prerequisites/helmfile.yaml` | The helmfile listing those releases: chart, version, repo, namespace, values |
+| `PROMETHEUS_URL` | *(empty)* | Prometheus for each container's usage over a window in rebalance requests. With `DEPLOY_PROMETHEUS=true` it's filled in from the installed one; set it to use your own |
 | `OTLP_ENDPOINT` | *(empty)* | OTLP gRPC collector for traces, e.g. `alloy.observability.svc:4317`. Empty disables tracing entirely |
+| `AI_DECISION_SERVICE_MODEL_*`, `AI_DECISION_SERVICE_REBALANCE_MODEL_*` (`PROVIDER`, `BASE_URL`, `PATH`, `NAME`, `REASONING_EFFORT`) | *(empty)* | The model for placement and for rebalance, passed to the AI Decision Service. An empty provider leaves that flow's model off. See [decision-models.md](decision-models.md#2-switch-a-model) |
 
 ```bash
 KIND_CLUSTER_NAME=hiro-platform-verify deploy/scripts/deploy_full_stack_with_helm.sh deploy
 
-# scrape the metrics with the bundled Prometheus, and export traces
+# Prometheus as its own release, scraping the metrics, and export traces
 DEPLOY_PROMETHEUS=true OTLP_ENDPOINT=alloy.observability.svc:4317 \
   deploy/scripts/deploy_full_stack_with_helm.sh deploy
 
@@ -80,7 +84,7 @@ deploy/scripts/deploy_full_stack_with_helm.sh clean     # release only, cluster 
 deploy/scripts/deploy_full_stack_with_helm.sh destroy   # delete the Kind cluster
 ```
 
-For a real cluster (not Kind), deploy the same chart directly — no Kind-specific env vars apply here; instead, configuration is the Helm chart's own `values.yaml` (scheduler mode, webhook, mock agent, bundled prerequisites, etc.):
+For a real cluster (not Kind), first install the [cluster prerequisites](../deploy/helm/hiro-adaptive-platform/README.md#cluster-prerequisites) it doesn't already have, then deploy the same chart directly — no Kind-specific env vars apply here; instead, configuration is the Helm chart's own `values.yaml` (scheduler mode, webhook, mock agent, etc.):
 
 ```bash
 make helm-platform-deploy
@@ -282,7 +286,7 @@ Every parameter can be set as an environment variable before calling any deploy 
 | `USE_MOCK_AGENT` | `true` | Deploy and use the in-cluster mock agent (Phase 5 of `deploy_full_stack.sh`) |
 | `DECISION_AGENT_URL` | `http://mock-decision-agent:8080` (mock) | Base URL of the AI agent. **Required when `USE_MOCK_AGENT=false`.** |
 | `DECISION_AGENT_PATH` | `/api/v1/agent/placement/decision` | HTTP path on the AI agent |
-| `DECISION_AGENT_TIMEOUT` | `8s` | Limit on every AI agent call, placement and rebalance (Go duration). It also caps `REBALANCE_DECISION_TIMEOUT` |
+| `DECISION_AGENT_TIMEOUT` | `8s` | Limit on each placement call to the AI agent (Go duration). Rebalance calls use `REBALANCE_DECISION_TIMEOUT` instead |
 
 #### Operator — Extender Paths
 
@@ -308,9 +312,12 @@ Every parameter can be set as an environment variable before calling any deploy 
 | `REBALANCE_HISTORY_WINDOW` | `1h` | How long rebalance history is kept in profile status (Go duration) |
 | `REBALANCE_HISTORY_MAX_ENTRIES` | `20` | Max history entries kept per profile |
 | `REBALANCE_HISTORY_MESSAGE_MAX` | `200` | Max characters of a history entry's message |
+| `PROMETHEUS_URL` | *(empty)* | Prometheus that gives each container's `cpuP95`, `memoryMax` and `cpuThrottled` over the usage window in rebalance requests. Empty leaves it off; any Prometheus that scrapes the kubelet's cAdvisor works |
+| `REBALANCE_USAGE_WINDOW` | `24h` | Span of that usage, and of the OOM kills reported as `oomKilled` (Go duration) |
+| `PROMETHEUS_TIMEOUT` | `3s` | Limit on all usage queries of one request; Prometheus slow or down leaves the usage empty, never blocks the request |
 | `REBALANCE_DETECTION_INTERVAL` | `30s` | Periodic detection tick (Go duration) |
 | `REBALANCE_MIN_PENDING_POD_AGE` | `10s` | How long a pod the energy gate held must exist before it's retried (Go duration) |
-| `REBALANCE_DECISION_TIMEOUT` | `5s` | AI-consultation timeout (Go duration) |
+| `REBALANCE_DECISION_TIMEOUT` | `60s` | AI-consultation timeout (Go duration). It covers the model reviewing every pod, so size it for the largest app |
 | `REBALANCE_NODE_PRESSURE_THRESHOLD` | `0.90` | CPU/Memory pressure fraction that triggers `CPUThreshold`/`MemoryThreshold` |
 | `REBALANCE_IMPROVEMENT_THRESHOLD` | `20` | Minimum `Improvement` score a `Move` recommendation must clear to be enacted |
 | `REBALANCE_DECISION_STORE_TTL` | `60s` | How long a `Move` decision biases `PlacementServer` scoring (Go duration) |

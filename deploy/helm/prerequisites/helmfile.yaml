@@ -1,0 +1,42 @@
+# Cluster prerequisites for HIRO, each its own Helm release; skip any your cluster already has.
+#   All of them:  helmfile -f deploy/helm/prerequisites/helmfile.yaml sync
+#   Just one:     helmfile -f deploy/helm/prerequisites/helmfile.yaml -l name=monitoring sync
+# Labels, read by deploy/scripts/deploy_full_stack_with_helm.sh:
+#   order   installed before or after the platform release
+#   switch  the env var that turns it on in that script
+repositories:
+  - name: jetstack
+    url: https://charts.jetstack.io
+  - name: prometheus-community
+    url: https://prometheus-community.github.io/helm-charts
+  - name: metrics-server
+    url: https://kubernetes-sigs.github.io/metrics-server/
+
+helmDefaults:
+  wait: true
+  timeout: 600 # seconds
+
+releases:
+  # Before the platform: its CRDs must exist before the platform's Issuer and Certificate.
+  - name: cert-manager
+    namespace: cert-manager
+    chart: jetstack/cert-manager
+    version: v1.21.3
+    values: [cert-manager.yaml]
+    labels: {order: before, switch: DEPLOY_CERT_MANAGER}
+
+  # Before the platform: its CRDs must exist before the platform's ServiceMonitors.
+  - name: monitoring
+    namespace: monitoring
+    chart: prometheus-community/kube-prometheus-stack
+    version: 94.4.0
+    values: [kube-prometheus-stack.yaml]
+    labels: {order: before, switch: DEPLOY_PROMETHEUS}
+
+  # After the platform: the metrics API has one fixed name, so a copy the platform bundled must go first.
+  - name: metrics-server
+    namespace: kube-system
+    chart: metrics-server/metrics-server
+    version: 3.14.0
+    values: [metrics-server.yaml]
+    labels: {order: after, switch: DEPLOY_METRICS_SERVER}

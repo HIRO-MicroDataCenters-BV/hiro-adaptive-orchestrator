@@ -14,11 +14,11 @@ It is a separate Go module (own `go.mod`), like `scheduler-plugin/`. It imports 
 | Flow | Answer | `decidedBy` |
 |------|--------|-------------|
 | Placement | The model scores the candidates when one is set; otherwise the scorer, with the profile's strategy (below) | `model`; `scorer` when the model is off; `fallback` when it fails |
-| Rebalance | Moves a pod off a down node to the best healthy node; otherwise `NoOp`, listing what is blocked | `rules` (`fallback` if the answer fails validation) |
+| Rebalance | The model answers when one is set; otherwise the rules: move a pod off a down node to the best healthy node, else `NoOp`, listing what is blocked | `model`; `rules` when the model is off or nothing can change; `fallback` when the model fails or its answer fails the check |
 
 ### Placement scorer (`scorer/`)
 
-Utilisation is worked out per resource **after** placing the pod: `(requested + pod request) / allocatable`.
+Utilisation is worked out per resource **after** placing the pod: `(max(requested, used) + pod request) / allocatable`. Live usage (`used`) counts when it is above the requests, so a busy node doesn't look empty; when it's unknown, requests alone are used.
 
 | Strategy | Prefers | Score |
 |----------|---------|-------|
@@ -26,7 +26,7 @@ Utilisation is worked out per resource **after** placing the pod: `(requested + 
 | `Balanced` (default) | Emptier nodes, no hotspots | `100 × (1 − highest utilisation)`, minus a penalty when CPU and memory are uneven |
 | `Spread` | Fewer of the app's pods per zone, then per node | Weighted mix of the zone part, the node part and the Balanced score |
 
-- A pod that doesn't fit (utilisation above 100%) scores 0.
+- **Allowed** (`scorer.Allowed`, one rule for the scorer and every model): the pod must fit (utilisation at most 100%), and under Packed no resource may go above the packed limit. A node that isn't allowed scores 0.
 - A node with unknown usage gets the neutral unknown score, and is never dropped.
 - The awareness flags pick the resources (CPU, memory). None set means both.
 - The reason names the best node, e.g. `Balanced: node-2 best (score 74)`.
@@ -36,14 +36,18 @@ Utilisation is worked out per resource **after** placing the pod: `(requested + 
 Off by default (`AI_DECISION_SERVICE_MODEL_PROVIDER` empty). With a provider set:
 
 1. The scorer runs first, so its answer is ready if the model fails.
-2. The model is asked, and given up on after `AI_DECISION_SERVICE_MODEL_TIMEOUT`.
-3. **Check:** each candidate needs exactly one score from 0 to 100. A model error, a timeout or a failed check sends the scorer's answer with `decidedBy: fallback`.
+2. The nodes the pod can't go to (not **Allowed**, above) are hidden from the model and score 0. If no node is left, the scorer answers and the model isn't asked.
+3. The model is asked, and given up on after `AI_DECISION_SERVICE_MODEL_TIMEOUT`.
+4. **Check**, the same for every model: each candidate needs exactly one score from 0 to 100. A model error, a timeout or a failed check sends the scorer's answer with `decidedBy: fallback`.
 
 The log also records the scorer's answer beside the model's, so the two can be compared.
 
-**Kev** (`kev`, System One API): each candidate's facts (share of CPU and memory requested, the app's pods on it) become one option of a `choice` question, with the strategy's rule as the instruction. Each node's probability × 100 is its score, and the reason names Kev's pick, e.g. `Spread: node-2 best (probability 0.75)`.
+| Provider | Adapter | Details |
+|---|---|---|
+| `kev` | `model/kev_model.go` | [model/kev_model.md](model/kev_model.md): wiring, how it works, accuracy, gaps, next steps |
+| `openai-compatible` | `model/openai_model.go` | Any OpenAI-style LLM: [settings and example values](../docs/decision-models.md#2-switch-a-model) |
 
-**Adding a model:** a new file in `model/` that implements `PlacementDecider`, plus one `case` in `model.New`.
+**Using, switching or adding a model** (Kev, an LLM or any other): see [What changes for a new model](../docs/decision-models.md#what-changes-for-a-new-model). Kev and any OpenAI-style LLM need settings only; only a model with its own API needs an adapter.
 
 ### Rebalance (`rebalance/`)
 
@@ -59,6 +63,17 @@ It decides from facts in the request (node conditions, history, PDB, EAO), not f
 3. **Validate** checks the answer against the request and the gates. A failed check sends `NoOp` with `decidedBy: fallback`.
 
 A node is at risk when it is cordoned or has a risk condition (below); it is never a Move target.
+
+### Rebalance model (`model/`)
+
+Off by default (`AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER` empty). It has its own settings, separate from placement's, so each flow can use a different model. With a provider set:
+
+1. The gates and the rules run first (`rebalance.Assess`), so the rules' answer is ready if the model fails.
+2. **Nothing can change** (a cooldown, with no pod on a down node): the rules answer, and the model isn't asked.
+3. The model is asked, and given up on after `AI_DECISION_SERVICE_REBALANCE_MODEL_TIMEOUT`.
+4. **Check**, the same for every model: the gates and validate above, plus the **must-do**: while a pod is on a down node and a healthy node can take it, the answer must move a pod off a down node. A model error, a timeout or a failed check sends the rules' answer with `decidedBy: fallback`.
+
+The built-in `openai-compatible` adapter lets any OpenAI-style LLM do rebalance with settings only: see [settings and example values](../docs/decision-models.md#2-switch-a-model).
 
 Each answer writes one JSON log line: `requestId`, `flow`, `decidedBy`, `latencyMilliSec`, `inputHash` (same input, same hash), `nodes` and the response.
 
@@ -89,11 +104,20 @@ Every setting has a default (`server/config.go`) and an env var:
 | `AI_DECISION_SERVICE_SCORER_SPREAD_BALANCED_WEIGHT` | `0.1` | Spread: weight of the Balanced tie-break |
 | `AI_DECISION_SERVICE_SCORER_ZONE_LABEL` | `topology.kubernetes.io/zone` | Node label that names its zone |
 | `AI_DECISION_SERVICE_SCORER_UNKNOWN_SCORE` | `50` | Score for a node whose usage is unknown |
-| `AI_DECISION_SERVICE_MODEL_PROVIDER` | `""` | Placement model: `""` = off (the scorer answers), `kev` = Kev's System One API |
+| `AI_DECISION_SERVICE_MODEL_PROVIDER` | `""` | Placement model: `""` = off (the scorer answers), `kev` = Kev's System One API, `openai-compatible` = any OpenAI-style LLM. See [docs/decision-models.md](../docs/decision-models.md) |
 | `AI_DECISION_SERVICE_MODEL_BASE_URL` | `""` | Model's address; the full URL is base URL + path. Required with a provider |
 | `AI_DECISION_SERVICE_MODEL_PATH` | `""` | Model's API path, e.g. `/v1/systemone` for Kev. Required with a provider |
 | `AI_DECISION_SERVICE_MODEL_NAME` | `""` | Model name sent with each request, e.g. `kev-latest`. Required with a provider |
-| `AI_DECISION_SERVICE_MODEL_TIMEOUT` | `500ms` | Gives up on the model after this; the scorer answers instead |
+| `AI_DECISION_SERVICE_MODEL_API_KEY` | `""` | Key for a hosted model, sent as a bearer token; empty = no key. In the chart it comes from a Secret (`aiDecisionService.modelApiKeySecret`), never from `aiDecisionService.config` |
+| `AI_DECISION_SERVICE_MODEL_REASONING_EFFORT` | `""` | `openai-compatible` only: sent as `reasoning_effort` when set, e.g. `none` so a thinking LLM answers in time; empty = not sent |
+| `AI_DECISION_SERVICE_MODEL_TIMEOUT` | `5s` | Gives up on the model after this; the scorer answers instead. Keep it under the operator's `DECISION_AGENT_TIMEOUT` (8s) |
+| `AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER` | `""` | Rebalance model: `""` = off (the rules answer), `kev` = Kev (System One API), `openai-compatible` = any OpenAI-style LLM. See [docs/decision-models.md](../docs/decision-models.md) |
+| `AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL` | `""` | Rebalance model's address; the full URL is base URL + path. Required with a provider |
+| `AI_DECISION_SERVICE_REBALANCE_MODEL_PATH` | `""` | Rebalance model's API path. Required with a provider |
+| `AI_DECISION_SERVICE_REBALANCE_MODEL_NAME` | `""` | Rebalance model name sent with each request. Required with a provider |
+| `AI_DECISION_SERVICE_REBALANCE_MODEL_API_KEY` | `""` | Key for a hosted rebalance model; empty = no key. In the chart it comes from a Secret (`aiDecisionService.rebalanceModelApiKeySecret`) |
+| `AI_DECISION_SERVICE_REBALANCE_MODEL_REASONING_EFFORT` | `""` | The same as placement's, for the rebalance model |
+| `AI_DECISION_SERVICE_REBALANCE_MODEL_TIMEOUT` | `30s` | Gives up on the rebalance model after this; the rules answer instead. Keep it under the operator's `REBALANCE_DECISION_TIMEOUT` (60s) |
 | `AI_DECISION_SERVICE_REBALANCE_EAO_STALE_AFTER` | `5m` | EAO data older than this is ignored |
 | `AI_DECISION_SERVICE_REBALANCE_FLIP_MOVE_ACTION_WINDOW` | `30m` | How long a Move blocks churn and ping-pong moves |
 | `AI_DECISION_SERVICE_REBALANCE_RISK_CONDITIONS` | `MemoryPressure,DiskPressure,PIDPressure,NetworkUnavailable` | Node conditions that mark a node at risk when `True` |
@@ -116,7 +140,7 @@ curl localhost:8080/healthz
 
 ## Deploy
 
-- **Kind:** `deploy/scripts/deploy_full_stack_with_helm.sh`. The AI Decision Service is on by default (`USE_AI_DECISION_SERVICE=true`).
+- **Kind:** `deploy/scripts/deploy_full_stack_with_helm.sh`. The AI Decision Service is on by default (`USE_AI_DECISION_SERVICE=true`), with no model. To turn one on, pass its settings to the script; see [docs/decision-models.md](../docs/decision-models.md#2-switch-a-model).
 - **Helm:** `--set aiDecisionService.enable=true`. The chart points the operator's `DECISION_AGENT_URL` at it. Enable only one of `aiDecisionService` and `mockAgent`.
 - **Plain manifest:** `deploy/manifests/ai_decision_service.yaml`.
 - **Release:** `release.yml` pushes `ghcr.io/<repo>/ai-decision-service:<version>`. `deploy.yml` turns it on with the `AI_DECISION_SERVICE_ENABLE` repo variable.

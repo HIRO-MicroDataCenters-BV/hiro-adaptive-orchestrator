@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,13 +32,16 @@ const (
 type AIDecisionService struct {
 	cfg              Config
 	placementDecider model.PlacementDecider // nil when the model is off, so the scorer answers.
+	rebalanceDecider model.RebalanceDecider // nil when the model is off, so the rules answer.
 	log              *slog.Logger
 }
 
-func New(cfg Config, placementDecider model.PlacementDecider, log *slog.Logger) *AIDecisionService {
+func New(cfg Config, placementDecider model.PlacementDecider, rebalanceDecider model.RebalanceDecider,
+	log *slog.Logger) *AIDecisionService {
 	return &AIDecisionService{
 		cfg:              cfg,
 		placementDecider: placementDecider,
+		rebalanceDecider: rebalanceDecider,
 		log:              log,
 	}
 }
@@ -93,7 +98,7 @@ func (s *AIDecisionService) handleDecision(w http.ResponseWriter, r *http.Reques
 	var resp any
 	var flow, decidedBy string
 	if req.RebalanceContext != nil {
-		ans := s.rebalanceAnswer(req)
+		ans := s.rebalanceAnswer(r.Context(), req)
 		resp, flow, decidedBy = ans, "rebalance", ans.DecidedBy
 	} else {
 		ans := s.placementAnswer(r.Context(), req)
@@ -127,11 +132,18 @@ func (s *AIDecisionService) placementAnswer(ctx context.Context,
 	if s.placementDecider == nil {
 		return scorerAnswer
 	}
+	modelReq, hidden := hideNotAllowed(req, s.cfg.ScorerConfig)
+	if !slices.ContainsFunc(modelReq.NodeStats, func(n placement.NodeStat) bool { return n.Candidate }) {
+		return scorerAnswer // no node is allowed, so there is nothing to ask the model
+	}
 	s.log.Info("Scorer answer is in standby",
 		"requestId", req.RequestID, "scoreAnswer", scorerAnswer)
 
-	modelAnswer, err := s.placementDecider.DecidePlacement(ctx, req)
+	modelAnswer, err := s.placementDecider.DecidePlacement(ctx, modelReq)
 	if err == nil {
+		for _, name := range hidden {
+			modelAnswer.NodeScores = append(modelAnswer.NodeScores, placement.NodeScore{NodeName: name, Score: 0})
+		}
 		err = checkPlacementAnswer(modelAnswer, req)
 	}
 	if err != nil {
@@ -150,9 +162,38 @@ func (s *AIDecisionService) placementAnswer(ctx context.Context,
 	return modelAnswer
 }
 
-func (s *AIDecisionService) rebalanceAnswer(
+// rebalanceAnswer has the rules' answer ready first; it asks the rebalance model when one is set and a change
+// is possible, and sends the rules' answer whenever the model fails or its answer fails the check.
+func (s *AIDecisionService) rebalanceAnswer(ctx context.Context,
 	req placement.DecisionRequest) placement.RebalanceDecisionResponse {
-	return rebalance.Decide(req, time.Now(), s.cfg.RebalanceConfig, s.cfg.ScorerConfig)
+	assessment := rebalance.Assess(req, time.Now(), s.cfg.RebalanceConfig)
+	rulesAnswer := assessment.RulesAnswer(s.cfg.ScorerConfig)
+	if s.rebalanceDecider == nil || !assessment.AnyChangeAllowed() {
+		return rulesAnswer
+	}
+	s.log.Info("Rules answer is in standby", "requestId", req.RequestID, "rulesAnswer", rulesAnswer)
+
+	modelAnswer, err := s.rebalanceDecider.DecideRebalance(ctx, req, assessment)
+	if errors.Is(err, model.ErrNothingToAsk) {
+		s.log.Info("Rebalance model had nothing to decide, the rules answered", "requestId", req.RequestID)
+		return rulesAnswer
+	}
+	if err == nil {
+		if why := assessment.Check(modelAnswer); why != "" {
+			err = errors.New(why)
+		}
+	}
+	if err != nil {
+		s.log.Warn("Rebalance model failed, rules will be used instead",
+			"requestId", req.RequestID, "error", err)
+		rulesAnswer.DecidedBy = placement.DecidedByFallback
+		return rulesAnswer
+	}
+	modelAnswer.RequestID = req.RequestID
+	modelAnswer.DecidedBy = placement.DecidedByModel
+	s.log.Info("Rebalance model answered successfully",
+		"requestId", req.RequestID, "modelAnswer", modelAnswer)
+	return modelAnswer
 }
 
 // inputHash fingerprints what was asked, ignoring the IDs and time that change on every call.
@@ -169,7 +210,25 @@ func inputHash(req placement.DecisionRequest) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// checkPlacementAnswer returns why a model answer can't be used:
+// hideNotAllowed copies req with the nodes the pod can't go to no longer candidates, and returns their names.
+func hideNotAllowed(req placement.DecisionRequest, scorerCfg scorer.Config) (placement.DecisionRequest, []string) {
+	strategy := scorer.Strategy(req.AOProfile)
+	pod := scorer.PodRequests(req.Pod)
+	resources := scorer.ScoredResources(req.AOProfile)
+	nodes := slices.Clone(req.NodeStats) // the scorer and the check still need the original
+	var hidden []string
+	for i, node := range nodes {
+		util, known := scorer.Utilization(node, pod, resources) // unknown usage can't be judged, so it stays
+		if node.Candidate && known && !scorer.Allowed(util, strategy, scorerCfg) {
+			nodes[i].Candidate = false
+			hidden = append(hidden, node.Name)
+		}
+	}
+	req.NodeStats = nodes
+	return req, hidden
+}
+
+// checkPlacementAnswer returns why a model answer can't be used, whichever model gave it:
 // each candidate needs exactly one score from 0 to 100.
 func checkPlacementAnswer(answer placement.DecisionResponse, req placement.DecisionRequest) error {
 	unscored := map[string]bool{}
@@ -180,7 +239,7 @@ func checkPlacementAnswer(answer placement.DecisionResponse, req placement.Decis
 	}
 	for _, nodeScore := range answer.NodeScores {
 		nodeName := nodeScore.NodeName
-		if _, ok := unscored[nodeName]; !ok {
+		if !unscored[nodeName] {
 			return fmt.Errorf("node %s is not a possible node or scored twice", nodeName)
 		}
 		if nodeScore.Score < MinScore ||
