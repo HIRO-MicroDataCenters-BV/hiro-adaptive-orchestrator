@@ -112,6 +112,9 @@ type RebalanceContext struct {
 
 	// UsageWindow is the span each container's Peak, CPUThrottled and OOMKilled cover.
 	UsageWindow metav1.Duration `json:"usageWindow"`
+
+	// RecentWindow is the span each container's Recent covers; nil without a usage history (no Prometheus).
+	RecentWindow *metav1.Duration `json:"recentWindow,omitempty"`
 }
 
 // RebalanceState is the workload's past decisions plus its current cooldown and failure streak,
@@ -355,6 +358,9 @@ type ContainerInfo struct {
 
 	// Used is live usage.
 	Used corev1.ResourceList `json:"used,omitempty"`
+
+	// Recent is the average cpu use over RebalanceContext.RecentWindow, for a container that ran all of it.
+	Recent corev1.ResourceList `json:"recent,omitempty"`
 
 	// Peak is usage over RebalanceContext.UsageWindow: p95 of cpu, maximum of memory.
 	Peak corev1.ResourceList `json:"peak,omitempty"`

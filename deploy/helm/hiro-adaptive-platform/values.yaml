@@ -73,8 +73,10 @@ hiro-operator:
     # Each container's usage over the window in rebalance requests (peak, cpuThrottled),
     # from this Prometheus; empty leaves it off. deploy_full_stack_with_helm.sh fills it in when it
     # installs Prometheus. The window also bounds which OOM kills count; the timeout covers all queries.
+    # The recent window is how long cpu must stay high to count; keep it at least 4 scrape intervals long.
     PROMETHEUS_URL: ""
     REBALANCE_USAGE_WINDOW: 24h
+    REBALANCE_RECENT_USAGE_WINDOW: 10m
     PROMETHEUS_TIMEOUT: 3s
 
     # Detection: how often triggers are checked, and when a stuck cycle is force-ended.

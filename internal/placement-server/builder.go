@@ -78,10 +78,16 @@ type DecisionContextBuilder struct {
 
 	// usageWindow is also how recent an OOM kill must be to count, so it applies without a usageHistory too.
 	usageWindow time.Duration
+
+	// recentWindow is the span of each container's recent average use.
+	recentWindow time.Duration
 }
 
 // DefaultUsageWindow is how far back each container's usage looks; a day covers a daily peak.
 const DefaultUsageWindow = 24 * time.Hour
+
+// DefaultRecentUsageWindow is how long cpu use must last to count as high; a shorter spike changes nothing.
+const DefaultRecentUsageWindow = 10 * time.Minute
 
 // NewDecisionContextBuilder creates a new builder.
 //
@@ -91,13 +97,14 @@ const DefaultUsageWindow = 24 * time.Hour
 // liveUsage:          what nodes and containers use now; nil leaves it unknown
 // usageHistory:       each container's usage over usageWindow; nil leaves it unknown
 // usageWindow:        the span of usageHistory and of the OOM kills that count
+// recentWindow:       the span of each container's recent average use
 func NewDecisionContextBuilder(
 	c client.Client,
 	profileIndexField string,
 	eaoSettings EAOSettings,
 	liveUsage datasource.LiveUsage,
 	usageHistory datasource.UsageHistory,
-	usageWindow time.Duration,
+	usageWindow, recentWindow time.Duration,
 ) *DecisionContextBuilder {
 	return &DecisionContextBuilder{
 		client:            c,
@@ -106,6 +113,7 @@ func NewDecisionContextBuilder(
 		liveUsage:         liveUsage,
 		usageHistory:      usageHistory,
 		usageWindow:       usageWindow,
+		recentWindow:      recentWindow,
 	}
 }
 
@@ -415,6 +423,9 @@ func (b *DecisionContextBuilder) BuildRebalanceContext(
 			UsageWindow:    metav1.Duration{Duration: b.usageWindow},
 		},
 	}
+	if b.usageHistory != nil {
+		req.RebalanceContext.RecentWindow = &metav1.Duration{Duration: b.recentWindow}
+	}
 
 	logger.Info("builder: rebalance context assembled",
 		"profile", profile.Name,
@@ -525,6 +536,7 @@ func buildContainerInfo(pod *corev1.Pod, used map[string]corev1.ResourceList,
 			Requests:     c.Resources.Requests,
 			Limits:       c.Resources.Limits,
 			Used:         used[c.Name],
+			Recent:       history[c.Name].Recent,
 			Peak:         history[c.Name].Peak,
 			CPUThrottled: history[c.Name].CPUThrottled,
 			OOMKilled:    oomKilledSince(pod.Status.ContainerStatuses, c.Name, since),
@@ -562,7 +574,7 @@ func (b *DecisionContextBuilder) podUsed(ctx context.Context, namespace string) 
 	return used
 }
 
-// podHistory returns the pods' usage over usageWindow by pod and container name; what is unavailable is left out.
+// podHistory returns the pods' usage over time by pod and container name; what is unavailable is left out.
 func (b *DecisionContextBuilder) podHistory(ctx context.Context, namespace string,
 	pods []corev1.Pod) map[string]map[string]datasource.ContainerHistory {
 	if b.usageHistory == nil {
@@ -572,7 +584,7 @@ func (b *DecisionContextBuilder) podHistory(ctx context.Context, namespace strin
 	for i := range pods {
 		names[i] = pods[i].Name
 	}
-	history, err := b.usageHistory.ContainersHistory(ctx, namespace, names, b.usageWindow)
+	history, err := b.usageHistory.ContainersHistory(ctx, namespace, names, b.usageWindow, b.recentWindow)
 	if err != nil {
 		logf.FromContext(ctx).V(1).Info("builder: usage history incomplete, fields left empty", "namespace", namespace, "err", err)
 	}

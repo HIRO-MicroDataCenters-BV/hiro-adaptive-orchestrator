@@ -52,7 +52,7 @@ func NewPrometheus(url string, timeout time.Duration) (Prometheus, error) {
 
 // ContainersHistory runs one query per value; a failed one leaves out just its own value.
 func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pods []string,
-	window time.Duration) (map[string]map[string]ContainerHistory, error) {
+	window, recentWindow time.Duration) (map[string]map[string]ContainerHistory, error) {
 	if len(pods) == 0 {
 		return nil, nil
 	}
@@ -92,10 +92,20 @@ func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pod
 		}
 	}
 
+	cpu := func(cores float64) resource.Quantity {
+		return *resource.NewMilliQuantity(int64(math.Round(cores*1000)), resource.DecimalSI)
+	}
+	query("cpu recent", fmt.Sprintf(
+		// Only a container running both at the window's start and now: rate reads a younger one too low.
+		`max by (pod, container) (rate(container_cpu_usage_seconds_total{%[1]s}[%[2]s])`+
+			` and container_cpu_usage_seconds_total{%[1]s} offset %[2]s and container_cpu_usage_seconds_total{%[1]s})`,
+		sel, model.Duration(recentWindow)), func(h *ContainerHistory, cores float64) {
+		h.Recent = corev1.ResourceList{corev1.ResourceCPU: cpu(cores)}
+	})
 	query("cpu peak", fmt.Sprintf(
 		`max by (pod, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{%s}[5m])[%s:1m]))`,
 		sel, win), func(h *ContainerHistory, cores float64) {
-		h.Peak[corev1.ResourceCPU] = *resource.NewMilliQuantity(int64(math.Round(cores*1000)), resource.DecimalSI)
+		h.Peak[corev1.ResourceCPU] = cpu(cores)
 	})
 	query("memory peak", fmt.Sprintf(
 		`max by (pod, container) (max_over_time(container_memory_working_set_bytes{%s}[%s]))`,

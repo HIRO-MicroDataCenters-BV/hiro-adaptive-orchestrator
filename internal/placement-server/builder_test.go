@@ -136,7 +136,8 @@ func newTestBuilder(t *testing.T, objs ...client.Object) *DecisionContextBuilder
 		WithIndex(&corev1.Pod{}, PodNodeNameIndex, PodNodeNameIndexFunc).
 		Build()
 
-	return NewDecisionContextBuilder(c, testProfileIndexField, NewEAOSettings(testEAOGVK), nil, nil, time.Hour)
+	return NewDecisionContextBuilder(c, testProfileIndexField, NewEAOSettings(testEAOGVK), nil, nil,
+		time.Hour, 10*time.Minute)
 }
 
 func TestBuildRebalanceContext_AssemblesPlacementsAndCandidateNodes(t *testing.T) {
@@ -291,6 +292,9 @@ func TestBuildRebalanceContext_LiveUsageFromMetricsServer(t *testing.T) {
 	if c.Requests.Cpu().String() != "500m" || c.Requests.Memory().String() != "256Mi" {
 		t.Errorf("container requests = %v, want 500m and 256Mi", c.Requests)
 	}
+	if w := req.RebalanceContext.RecentWindow; w != nil {
+		t.Errorf("recentWindow = %v, want none without a usage history", w)
+	}
 }
 
 func TestBuildCurrentPlacements_AddsHistoryAndRecentOOMKills(t *testing.T) {
@@ -341,17 +345,18 @@ func TestBuildCurrentPlacements_AddsHistoryAndRecentOOMKills(t *testing.T) {
 	}
 }
 
-// partialHistory answers only the cpu peak, with an error for the rest, and records what it was asked.
+// partialHistory answers only the cpu values, with an error for the rest, and records what it was asked.
 type partialHistory struct {
-	pods   []string
-	window time.Duration
+	pods                 []string
+	window, recentWindow time.Duration
 }
 
 func (h *partialHistory) ContainersHistory(_ context.Context, _ string, pods []string,
-	window time.Duration) (map[string]map[string]datasource.ContainerHistory, error) {
-	h.pods, h.window = pods, window
+	window, recentWindow time.Duration) (map[string]map[string]datasource.ContainerHistory, error) {
+	h.pods, h.window, h.recentWindow = pods, window, recentWindow
 	return map[string]map[string]datasource.ContainerHistory{"app-a-1": {"app": {
-		Peak: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("90m")},
+		Recent: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("40m")},
+		Peak:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("90m")},
 	}}}, errors.New("memory peak query: boom")
 }
 
@@ -366,11 +371,17 @@ func TestBuildRebalanceContext_KeepsPartialHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildRebalanceContext: %v", err)
 	}
-	if !slices.Equal(history.pods, []string{"app-a-1"}) || history.window != time.Hour {
-		t.Errorf("asked for pods %v over %v, want [app-a-1] over 1h", history.pods, history.window)
+	if !slices.Equal(history.pods, []string{"app-a-1"}) || history.window != time.Hour ||
+		history.recentWindow != 10*time.Minute {
+		t.Errorf("asked for pods %v over %v and %v, want [app-a-1] over 1h and 10m",
+			history.pods, history.window, history.recentWindow)
 	}
-	if c := req.RebalanceContext.CurrentPlacements[0].Containers[0]; len(c.Peak) != 1 || c.Peak.Cpu().String() != "90m" {
-		t.Errorf("container peak = %v, want only the cpu one", c.Peak)
+	if w := req.RebalanceContext.RecentWindow; w == nil || w.Duration != 10*time.Minute {
+		t.Errorf("recentWindow = %v, want 10m", w)
+	}
+	c := req.RebalanceContext.CurrentPlacements[0].Containers[0]
+	if len(c.Peak) != 1 || c.Peak.Cpu().String() != "90m" || c.Recent.Cpu().String() != "40m" {
+		t.Errorf("container peak = %v recent = %v, want only the cpu ones, 90m and 40m", c.Peak, c.Recent)
 	}
 }
 

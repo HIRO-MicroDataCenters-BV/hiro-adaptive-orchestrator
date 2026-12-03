@@ -15,6 +15,7 @@ import (
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // containerUsing builds a container that requests 100m cpu and 64Mi memory, and uses cpu and 30Mi.
@@ -27,6 +28,32 @@ func containerUsing(cpu string) placement.ContainerInfo {
 		Used: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse("30Mi"),
 		},
+	}
+}
+
+func TestPodUse(t *testing.T) {
+	spike, recent := containerUsing("180m"), corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("40m")}
+	window := &metav1.Duration{Duration: 10 * time.Minute}
+	cases := []struct {
+		name    string
+		window  *metav1.Duration
+		recent  corev1.ResourceList
+		wantCPU string
+	}{
+		{"a spike counts by its recent average", window, recent, "40%"},
+		{"no average yet: cpu is unknown, not the spike", window, nil, "unknown"},
+		{"no usage history: live use", nil, nil, "180%"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			spike.Recent = c.recent
+			req := placement.DecisionRequest{RebalanceContext: &placement.RebalanceContext{RecentWindow: c.window}}
+			use := podUse(req, placement.PodPlacement{Containers: []placement.ContainerInfo{spike}})
+			cpu, known := use["cpu"]
+			if got := percent(cpu, known); got != c.wantCPU || percent(use["memory"], true) != "47%" {
+				t.Errorf("got cpu %s of %v, want %s and memory 47%% (live)", got, use, c.wantCPU)
+			}
+		})
 	}
 }
 

@@ -258,7 +258,7 @@ It gets `req.RebalanceContext`:
 
 | Field | |
 |---|---|
-| `currentPlacements[]` | Each pod of the app: its node, phase and containers: `requests`, `limits` and live `used`, each a list by resource name; with Prometheus, `peak` (p95 of cpu, maximum of memory) and `cpuThrottled` over `usageWindow`; and `oomKilled`, an out-of-memory kill inside that window |
+| `currentPlacements[]` | Each pod of the app: its node, phase and containers: `requests`, `limits` and live `used`, each a list by resource name; with Prometheus, `recent` (average cpu over `recentWindow`), `peak` (p95 of cpu, maximum of memory) and `cpuThrottled` over `usageWindow`; and `oomKilled`, an out-of-memory kill inside that window |
 | `trigger` | What started this review, e.g. a node failure or CPU pressure, with its value and threshold |
 | `workload` | `replicas`, `minReplicas`, `maxReplicas` and `improvementThreshold` |
 | `pdb`, `history`, `cooldownUntil` | The disruption budget, recent decisions, and the cooldown |

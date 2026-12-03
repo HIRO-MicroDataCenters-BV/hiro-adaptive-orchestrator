@@ -118,6 +118,7 @@ var _ = BeforeSuite(func() {
 		nil,
 		nil,
 		placementserver.DefaultUsageWindow,
+		placementserver.DefaultRecentUsageWindow,
 	)
 	err = SetupPodWebhookWithManager(mgr, contextBuilder, DefaultSchedulerName)
 	Expect(err).NotTo(HaveOccurred())

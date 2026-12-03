@@ -36,7 +36,7 @@ type kevAllowed struct{ morePods, fewerPods, moreResources, move bool }
 
 // kevPodState is what every question about one pod shares: its own use, the app and energy.
 func kevPodState(req placement.DecisionRequest, pod placement.PodPlacement) map[string]any {
-	use := podUse(pod)
+	use := podUse(req, pod)
 	cpu, cpuKnown := use["cpu"]
 	memory, memoryKnown := use["memory"]
 	state := map[string]any{
@@ -73,7 +73,7 @@ func kevPodQuestions(req placement.DecisionRequest, pod placement.PodPlacement,
 	}
 	if w := req.RebalanceContext.Workload; allowed.fewerPods && w != nil && w.Replicas > 1 {
 		k := float64(w.Replicas) / float64(w.Replicas-1) // the same load spread over one pod less
-		use := podUse(pod)
+		use := podUse(req, pod)
 		cpu, cpuKnown := use["cpu"]
 		memory, memoryKnown := use["memory"]
 		questions[kevAskCanLoseOne] = yesNo(
@@ -129,7 +129,7 @@ func kevVotes(req placement.DecisionRequest, reviews []kevPodReview,
 	// 1. An app change, by the votes of the pods whose use is known.
 	var voters []kevPodReview
 	for _, r := range reviews {
-		if len(podUse(r.pod)) == 2 {
+		if len(podUse(req, r.pod)) == 2 {
 			voters = append(voters, r)
 		}
 	}
@@ -206,7 +206,7 @@ func scaleUpTarget(req placement.DecisionRequest, voters []kevPodReview) (int32,
 	}
 	var sum float64
 	for _, r := range voters {
-		sum += podUse(r.pod)["cpu"]
+		sum += podUse(req, r.pod)["cpu"]
 	}
 	target := int32(math.Ceil(float64(w.Replicas) * (sum / float64(len(voters))) / (kevUseTarget / 100.0)))
 	return min(max(target, w.Replicas+1), w.MaxReplicas), true
@@ -360,13 +360,17 @@ func busyTrigger(req placement.DecisionRequest, pod placement.PodPlacement) (str
 
 // podUse is the pod's use of its own request per resource, over all its containers. A resource is left out
 // when any container's use or request of it is unknown, or nothing is requested.
-func podUse(pod placement.PodPlacement) map[string]float64 {
+func podUse(req placement.DecisionRequest, pod placement.PodPlacement) map[string]float64 {
 	use := map[string]float64{}
 	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
 		var used, requested float64
 		known := true
 		for _, c := range pod.Containers {
-			u, hasUsed := c.Used[name]
+			usage := c.Used
+			if name == corev1.ResourceCPU && req.RebalanceContext.RecentWindow != nil {
+				usage = c.Recent // a short cpu spike must not change the app
+			}
+			u, hasUsed := usage[name]
 			r, hasRequest := c.Requests[name]
 			known = known && hasUsed && hasRequest
 			used += u.AsApproximateFloat64()

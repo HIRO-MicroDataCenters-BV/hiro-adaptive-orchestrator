@@ -127,7 +127,7 @@ func newTestReconcilerWithAgent(t *testing.T, agentURL string, objs ...client.Ob
 	evaluator := NewTriggerEvaluator(c, eaoSettings, pressure, DefaultMinPendingPodAge)
 
 	contextBuilder := placementserver.NewDecisionContextBuilder(c, testProfileIndexField, eaoSettings, liveUsage,
-		nil, time.Hour)
+		nil, time.Hour, 10*time.Minute)
 	decisionClient := placementserver.NewDecisionClient(agentURL, "", 200*time.Millisecond)
 
 	decisionStore := placementserver.NewDecisionStore(0)

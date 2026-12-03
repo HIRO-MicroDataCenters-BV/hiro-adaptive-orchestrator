@@ -336,6 +336,7 @@ func main() {
 	//   PROMETHEUS_URL          — Prometheus for each container's usage over a window in
 	//                             rebalance requests (optional, empty leaves it off)
 	//   REBALANCE_USAGE_WINDOW  — span of that usage and of the OOM kills counted (optional, default "24h")
+	//   REBALANCE_RECENT_USAGE_WINDOW — span of each container's recent average cpu use (optional, default "10m")
 	//   PROMETHEUS_TIMEOUT      — limit on all usage queries of one request (optional, default "3s")
 	// -------------------------------------------------------------------------
 	decisionAgentURL := os.Getenv("DECISION_AGENT_URL")
@@ -469,6 +470,10 @@ func main() {
 	if usageWindow <= 0 {
 		usageWindow = placementserver.DefaultUsageWindow
 	}
+	recentUsageWindow := parseDurationEnv("REBALANCE_RECENT_USAGE_WINDOW")
+	if recentUsageWindow <= 0 {
+		recentUsageWindow = placementserver.DefaultRecentUsageWindow
+	}
 	prometheusTimeout := parseDurationEnv("PROMETHEUS_TIMEOUT")
 	if prometheusTimeout <= 0 {
 		prometheusTimeout = datasource.DefaultPrometheusTimeout
@@ -483,7 +488,8 @@ func main() {
 		}
 	}
 	setupLog.Info("Rebalance usage history configured",
-		"prometheusURL", prometheusURL, "window", usageWindow, "timeout", prometheusTimeout)
+		"prometheusURL", prometheusURL, "window", usageWindow, "recentWindow", recentUsageWindow,
+		"timeout", prometheusTimeout)
 
 	contextBuilder := placementserver.NewDecisionContextBuilder(
 		mgr.GetClient(),
@@ -492,6 +498,7 @@ func main() {
 		liveUsage,
 		usageHistory,
 		usageWindow,
+		recentUsageWindow,
 	)
 
 	// Register the pod scheduler MutatingAdmissionWebhook.
