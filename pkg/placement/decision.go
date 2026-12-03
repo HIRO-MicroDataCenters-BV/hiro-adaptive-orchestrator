@@ -110,7 +110,7 @@ type RebalanceContext struct {
 	// none exists.
 	PDB *RebalancePDB `json:"pdb,omitempty"`
 
-	// UsageWindow is the span each container's CPUP95, MemoryMax, CPUThrottled and OOMKilled cover.
+	// UsageWindow is the span each container's Peak, CPUThrottled and OOMKilled cover.
 	UsageWindow metav1.Duration `json:"usageWindow"`
 }
 
@@ -346,25 +346,21 @@ type PodPlacement struct {
 	Containers []ContainerInfo `json:"containers,omitempty"`
 }
 
-// ContainerInfo is one container's name and current CPU/Memory requests and
-// limits (each omitted if unset on the container), shown to the AI so an
-// AdjustResources recommendation can name a specific container and reason
-// about its current values rather than proposing a change blind.
+// ContainerInfo is one container's resources and usage, so an AdjustResources answer can name it and size it.
+// Each list is keyed by resource name and leaves out what is unset or unknown; a GPU needs no new field.
 type ContainerInfo struct {
-	Name          string `json:"name"`
-	CPURequest    string `json:"cpuRequest,omitempty"`
-	MemoryRequest string `json:"memoryRequest,omitempty"`
-	CPULimit      string `json:"cpuLimit,omitempty"`
-	MemoryLimit   string `json:"memoryLimit,omitempty"`
+	Name     string              `json:"name"`
+	Requests corev1.ResourceList `json:"requests,omitempty"`
+	Limits   corev1.ResourceList `json:"limits,omitempty"`
 
-	// CPUUsed and MemoryUsed are live usage from metrics-server; empty when unknown.
-	CPUUsed    string `json:"cpuUsed,omitempty"`
-	MemoryUsed string `json:"memoryUsed,omitempty"`
+	// Used is live usage.
+	Used corev1.ResourceList `json:"used,omitempty"`
 
-	// Usage over RebalanceContext.UsageWindow from Prometheus; empty or nil when unknown.
-	CPUP95       string   `json:"cpuP95,omitempty"`
-	MemoryMax    string   `json:"memoryMax,omitempty"`
-	CPUThrottled *float64 `json:"cpuThrottled,omitempty"` // share of CPU periods throttled, 0–1
+	// Peak is usage over RebalanceContext.UsageWindow: p95 of cpu, maximum of memory.
+	Peak corev1.ResourceList `json:"peak,omitempty"`
+
+	// CPUThrottled is the share of CPU periods throttled over UsageWindow, 0–1; nil when unknown.
+	CPUThrottled *float64 `json:"cpuThrottled,omitempty"`
 
 	// OOMKilled is true when the container's last termination, inside UsageWindow, was an out-of-memory kill.
 	OOMKilled bool `json:"oomKilled"`

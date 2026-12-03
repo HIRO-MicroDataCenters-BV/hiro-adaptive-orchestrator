@@ -285,8 +285,11 @@ func TestBuildRebalanceContext_LiveUsageFromMetricsServer(t *testing.T) {
 	}
 
 	c := req.RebalanceContext.CurrentPlacements[0].Containers[0]
-	if c.CPUUsed != "420m" || c.MemoryUsed != "200Mi" {
-		t.Errorf("container used = cpu %q memory %q, want 420m and 200Mi", c.CPUUsed, c.MemoryUsed)
+	if c.Used.Cpu().String() != "420m" || c.Used.Memory().String() != "200Mi" {
+		t.Errorf("container used = %v, want 420m and 200Mi", c.Used)
+	}
+	if c.Requests.Cpu().String() != "500m" || c.Requests.Memory().String() != "256Mi" {
+		t.Errorf("container requests = %v, want 500m and 256Mi", c.Requests)
 	}
 }
 
@@ -329,10 +332,11 @@ func TestBuildCurrentPlacements_AddsHistoryAndRecentOOMKills(t *testing.T) {
 			t.Errorf("%s: oomKilled = %v, want %v", p.PodName, c.OOMKilled, wantOOM[i])
 		}
 	}
-	if c := got[0].Containers[0]; c.Name != "app" || c.CPUP95 != "4m" || c.MemoryMax != "14Mi" || c.CPUThrottled != &throttled {
+	if c := got[0].Containers[0]; c.Name != "app" || c.Peak.Cpu().String() != "4m" ||
+		c.Peak.Memory().String() != "14Mi" || c.CPUThrottled != &throttled {
 		t.Errorf("history didn't land on its own container: %+v", c)
 	}
-	if c := got[1].Containers[0]; c.CPUP95 != "" || c.MemoryMax != "" || c.CPUThrottled != nil {
+	if c := got[1].Containers[0]; len(c.Peak) != 0 || c.CPUThrottled != nil {
 		t.Errorf("another pod's history leaked in: %+v", c)
 	}
 }
@@ -365,8 +369,8 @@ func TestBuildRebalanceContext_KeepsPartialHistory(t *testing.T) {
 	if !slices.Equal(history.pods, []string{"app-a-1"}) || history.window != time.Hour {
 		t.Errorf("asked for pods %v over %v, want [app-a-1] over 1h", history.pods, history.window)
 	}
-	if c := req.RebalanceContext.CurrentPlacements[0].Containers[0]; c.CPUP95 != "90m" || c.MemoryMax != "" {
-		t.Errorf("container = %+v, want the cpu peak kept and the memory one empty", c)
+	if c := req.RebalanceContext.CurrentPlacements[0].Containers[0]; len(c.Peak) != 1 || c.Peak.Cpu().String() != "90m" {
+		t.Errorf("container peak = %v, want only the cpu one", c.Peak)
 	}
 }
 

@@ -521,17 +521,13 @@ func buildContainerInfo(pod *corev1.Pod, used map[string]corev1.ResourceList,
 	infos := make([]ContainerInfo, 0, len(pod.Spec.Containers))
 	for _, c := range pod.Spec.Containers {
 		infos = append(infos, ContainerInfo{
-			Name:          c.Name,
-			CPURequest:    quantityString(c.Resources.Requests, corev1.ResourceCPU),
-			MemoryRequest: quantityString(c.Resources.Requests, corev1.ResourceMemory),
-			CPULimit:      quantityString(c.Resources.Limits, corev1.ResourceCPU),
-			MemoryLimit:   quantityString(c.Resources.Limits, corev1.ResourceMemory),
-			CPUUsed:       quantityString(used[c.Name], corev1.ResourceCPU),
-			MemoryUsed:    quantityString(used[c.Name], corev1.ResourceMemory),
-			CPUP95:        quantityString(history[c.Name].Peak, corev1.ResourceCPU),
-			MemoryMax:     quantityString(history[c.Name].Peak, corev1.ResourceMemory),
-			CPUThrottled:  history[c.Name].CPUThrottled,
-			OOMKilled:     oomKilledSince(pod.Status.ContainerStatuses, c.Name, since),
+			Name:         c.Name,
+			Requests:     c.Resources.Requests,
+			Limits:       c.Resources.Limits,
+			Used:         used[c.Name],
+			Peak:         history[c.Name].Peak,
+			CPUThrottled: history[c.Name].CPUThrottled,
+			OOMKilled:    oomKilledSince(pod.Status.ContainerStatuses, c.Name, since),
 		})
 	}
 	return infos
@@ -581,17 +577,6 @@ func (b *DecisionContextBuilder) podHistory(ctx context.Context, namespace strin
 		logf.FromContext(ctx).V(1).Info("builder: usage history incomplete, fields left empty", "namespace", namespace, "err", err)
 	}
 	return history
-}
-
-// quantityString returns list[name]'s string form, or "" if list is nil or
-// doesn't have that resource — a container commonly leaves CPU or Memory (or
-// both) unset.
-func quantityString(list corev1.ResourceList, name corev1.ResourceName) string {
-	q, ok := list[name]
-	if !ok {
-		return ""
-	}
-	return q.String()
 }
 
 // =============================================================================

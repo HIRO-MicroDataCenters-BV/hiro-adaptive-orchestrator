@@ -4,7 +4,6 @@ import (
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/ai-decision-service/scorer"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // MoveGain is what moving the pod gains: the placement scorer's score for the best healthy other node, minus its
@@ -71,40 +70,23 @@ func (a Assessment) StaysUnder(podName, target, resourceName string, limit float
 func podSize(pod placement.PodPlacement) (*corev1.Pod, bool) {
 	size := &corev1.Pod{}
 	for _, c := range pod.Containers {
-		cpu, errCPU := resource.ParseQuantity(c.CPURequest)
-		memory, errMemory := resource.ParseQuantity(c.MemoryRequest)
-		if errCPU != nil || errMemory != nil {
+		_, hasCPU := c.Requests[corev1.ResourceCPU]
+		_, hasMemory := c.Requests[corev1.ResourceMemory]
+		if !hasCPU || !hasMemory {
 			return nil, false
 		}
-		size.Spec.Containers = append(size.Spec.Containers, corev1.Container{Resources: corev1.ResourceRequirements{
-			Requests: corev1.ResourceList{corev1.ResourceCPU: cpu, corev1.ResourceMemory: memory},
-		}})
+		size.Spec.Containers = append(size.Spec.Containers,
+			corev1.Container{Resources: corev1.ResourceRequirements{Requests: c.Requests}})
 	}
 	return size, len(size.Spec.Containers) > 0
 }
 
-// podUsed is the pod's live use in the scorer's units (CPU in millicores); a resource is left out when unknown.
+// podUsed is the pod's live use in the scorer's units (CPU in millicores); an unknown use counts as 0.
 func podUsed(pod placement.PodPlacement) map[string]int64 {
-	var cpu, memory int64
-	cpuKnown, memoryKnown := true, true
-	for _, c := range pod.Containers {
-		if q, err := resource.ParseQuantity(c.CPUUsed); err == nil {
-			cpu += q.MilliValue()
-		} else {
-			cpuKnown = false
-		}
-		if q, err := resource.ParseQuantity(c.MemoryUsed); err == nil {
-			memory += q.Value()
-		} else {
-			memoryKnown = false
-		}
-	}
 	used := map[string]int64{}
-	if cpuKnown {
-		used[corev1.ResourceCPU.String()] = cpu
-	}
-	if memoryKnown {
-		used[corev1.ResourceMemory.String()] = memory
+	for _, c := range pod.Containers {
+		used[corev1.ResourceCPU.String()] += c.Used.Cpu().MilliValue()
+		used[corev1.ResourceMemory.String()] += c.Used.Memory().Value()
 	}
 	return used
 }
@@ -117,8 +99,8 @@ func withoutPod(n placement.NodeStat, requests, used map[string]int64) placement
 			left := *r.Requested - requests[name]
 			r.Requested = &left
 		}
-		if u, known := used[name]; known && r.Used != nil {
-			left := *r.Used - u // the scorer takes the higher of requested and used, so the pod must leave both
+		if r.Used != nil {
+			left := *r.Used - used[name] // the scorer takes the higher of requested and used, so the pod must leave both
 			r.Used = &left
 		}
 		resources[name] = r

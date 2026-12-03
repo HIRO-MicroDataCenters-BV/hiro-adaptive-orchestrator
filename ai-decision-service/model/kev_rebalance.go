@@ -227,25 +227,20 @@ func moveAnswer(r kevPodReview, improvement float64, why string) placement.Rebal
 
 // resizeAnswer grows one resource of the pod's first container by kevResizeStep.
 // shortcut: only the first container is resized; upgrade when apps run several containers.
-func resizeAnswer(pod placement.PodPlacement, resourceName string, improvement float64,
+func resizeAnswer(pod placement.PodPlacement, resourceName corev1.ResourceName, improvement float64,
 	why string) (placement.RebalanceDecisionResponse, bool) {
 	if len(pod.Containers) == 0 {
 		return placement.RebalanceDecisionResponse{}, false
 	}
 	c := pod.Containers[0]
-	memory := resourceName == corev1.ResourceMemory.String()
-	request := c.CPURequest
-	if memory {
-		request = c.MemoryRequest
-	}
-	q, err := resource.ParseQuantity(request)
-	if err != nil {
+	q, requested := c.Requests[resourceName]
+	if !requested {
 		return placement.RebalanceDecisionResponse{}, false
 	}
 	answer := placement.RebalanceDecisionResponse{Action: orchestrationv1alpha1.RebalanceActionAdjustResources,
 		ContainerName: c.Name, Improvement: improvement,
 		Reason: fmt.Sprintf("Kev review: %s: %s +%.0f%%", why, resourceName, 100*kevResizeStep)}
-	if memory {
+	if resourceName == corev1.ResourceMemory {
 		answer.TargetMemory = resource.NewQuantity(int64(float64(q.Value())*(1+kevResizeStep)), resource.BinarySI).String()
 	} else {
 		answer.TargetCPU = resource.NewMilliQuantity(int64(float64(q.MilliValue())*(1+kevResizeStep)),
@@ -277,7 +272,7 @@ func (kd *KevDecider) DecideRebalance(ctx context.Context, req placement.Decisio
 		allowed.fewerPods = assessment.Check(replicasAnswer(w.Replicas-1, 0, "")) == ""
 	}
 	if len(pods) > 0 {
-		resize, ok := resizeAnswer(pods[0], corev1.ResourceCPU.String(), 0, "")
+		resize, ok := resizeAnswer(pods[0], corev1.ResourceCPU, 0, "")
 		allowed.moreResources = ok && assessment.Check(resize) == ""
 	}
 
@@ -363,43 +358,25 @@ func busyTrigger(req placement.DecisionRequest, pod placement.PodPlacement) (str
 	return "", 0, 0, false
 }
 
-// usedAndRequest is one container's use and request of one resource, as Kubernetes quantities.
-type usedAndRequest struct{ used, request string }
-
-// podUse is the pod's use of its own request per resource, over all its containers; an unknown one is left out.
+// podUse is the pod's use of its own request per resource, over all its containers. A resource is left out
+// when any container's use or request of it is unknown, or nothing is requested.
 func podUse(pod placement.PodPlacement) map[string]float64 {
-	cpu := make([]usedAndRequest, 0, len(pod.Containers))
-	memory := make([]usedAndRequest, 0, len(pod.Containers))
-	for _, c := range pod.Containers {
-		cpu = append(cpu, usedAndRequest{c.CPUUsed, c.CPURequest})
-		memory = append(memory, usedAndRequest{c.MemoryUsed, c.MemoryRequest})
-	}
 	use := map[string]float64{}
-	if share, ok := usedShare(cpu); ok {
-		use["cpu"] = share
-	}
-	if share, ok := usedShare(memory); ok {
-		use["memory"] = share
+	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+		var used, requested float64
+		known := true
+		for _, c := range pod.Containers {
+			u, hasUsed := c.Used[name]
+			r, hasRequest := c.Requests[name]
+			known = known && hasUsed && hasRequest
+			used += u.AsApproximateFloat64()
+			requested += r.AsApproximateFloat64()
+		}
+		if known && requested > 0 {
+			use[name.String()] = used / requested
+		}
 	}
 	return use
-}
-
-// usedShare sums use and request over the containers; it's unknown when any value is missing or nothing is requested.
-func usedShare(containers []usedAndRequest) (float64, bool) {
-	var used, requested float64
-	for _, c := range containers {
-		u, errUsed := resource.ParseQuantity(c.used)
-		r, errRequest := resource.ParseQuantity(c.request)
-		if errUsed != nil || errRequest != nil {
-			return 0, false
-		}
-		used += u.AsApproximateFloat64()
-		requested += r.AsApproximateFloat64()
-	}
-	if requested <= 0 {
-		return 0, false
-	}
-	return used / requested, true
 }
 
 // percent writes a share as "35%", or "unknown".

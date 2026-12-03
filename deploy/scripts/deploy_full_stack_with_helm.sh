@@ -655,7 +655,7 @@ print_summary() {
     echo -e "\033[33m    Metrics server    : not installed  (cluster's own, or usage left empty)\033[0m"
   fi
   if [ -n "$PROMETHEUS_URL" ]; then
-    echo -e "\033[32m    Usage history     : ${PROMETHEUS_URL}  (cpuP95, memoryMax, cpuThrottled per container)\033[0m"
+    echo -e "\033[32m    Usage history     : ${PROMETHEUS_URL}  (peak, cpuThrottled per container)\033[0m"
   else
     echo -e "\033[33m    Usage history     : off  (set PROMETHEUS_URL, or DEPLOY_PROMETHEUS=true)\033[0m"
   fi

@@ -70,7 +70,7 @@ hiro-operator:
     REBALANCE_HISTORY_MAX_ENTRIES: "20"
     REBALANCE_HISTORY_MESSAGE_MAX: "200"
 
-    # Each container's usage over the window in rebalance requests (cpuP95, memoryMax, cpuThrottled),
+    # Each container's usage over the window in rebalance requests (peak, cpuThrottled),
     # from this Prometheus; empty leaves it off. deploy_full_stack_with_helm.sh fills it in when it
     # installs Prometheus. The window also bounds which OOM kills count; the timeout covers all queries.
     PROMETHEUS_URL: ""

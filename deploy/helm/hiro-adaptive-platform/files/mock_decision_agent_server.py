@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             (p, c)
             for p in current_placements
             for c in p.get("containers", [])
-            if c.get("cpuRequest") or c.get("memoryRequest") or c.get("cpuLimit") or c.get("memoryLimit")
+            if c.get("requests") or c.get("limits")
         ]
         if resizable and random.random() < RESOURCE_PROBABILITY:
             pod, container = random.choice(resizable)

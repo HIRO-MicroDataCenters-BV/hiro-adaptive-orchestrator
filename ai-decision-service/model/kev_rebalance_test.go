@@ -13,13 +13,27 @@ import (
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/ai-decision-service/rebalance"
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
+
+// containerUsing builds a container that requests 100m cpu and 64Mi memory, and uses cpu and 30Mi.
+func containerUsing(cpu string) placement.ContainerInfo {
+	return placement.ContainerInfo{
+		Name: "app",
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi"),
+		},
+		Used: corev1.ResourceList{
+			corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse("30Mi"),
+		},
+	}
+}
 
 func TestKevPodQuestions(t *testing.T) {
 	value, limit := 0.92, 0.90
-	pod := placement.PodPlacement{PodName: "web-1", NodeName: "sample-worker", Containers: []placement.ContainerInfo{{
-		Name: "nginx", CPURequest: "100m", CPUUsed: "50m", MemoryRequest: "64Mi", MemoryUsed: "30Mi",
-	}}}
+	pod := placement.PodPlacement{PodName: "web-1", NodeName: "sample-worker",
+		Containers: []placement.ContainerInfo{containerUsing("50m")}}
 	req := placement.DecisionRequest{RebalanceContext: &placement.RebalanceContext{
 		CurrentPlacements: []placement.PodPlacement{pod},
 		Workload: &placement.RebalanceWorkload{
@@ -71,9 +85,8 @@ func TestKevPodQuestions(t *testing.T) {
 
 func TestKevVotes(t *testing.T) {
 	pod := func(name, node string) placement.PodPlacement {
-		return placement.PodPlacement{PodName: name, NodeName: node, Containers: []placement.ContainerInfo{{
-			Name: "nginx", CPURequest: "100m", CPUUsed: "180m", MemoryRequest: "64Mi", MemoryUsed: "30Mi",
-		}}}
+		return placement.PodPlacement{PodName: name, NodeName: node,
+			Containers: []placement.ContainerInfo{containerUsing("180m")}}
 	}
 	web1, web2, unscheduled := pod("web-1", "n1"), pod("web-2", "n2"), pod("web-3", "")
 	review := func(p placement.PodPlacement, yes map[string]float64, gain float64, staysUnder bool) kevPodReview {
@@ -103,10 +116,10 @@ func TestKevVotes(t *testing.T) {
 			both(kevAskCPUShort), &placement.RebalanceDecisionResponse{Action: scale, TargetReplicas: 4, Improvement: 100}},
 		{"a pod is unscheduled: no more pods, more cpu instead", []placement.PodPlacement{web1, web2, unscheduled}, 10,
 			both(kevAskCPUShort), &placement.RebalanceDecisionResponse{
-				Action: resize, ContainerName: "nginx", TargetCPU: "150m", Improvement: 100}},
+				Action: resize, ContainerName: "app", TargetCPU: "150m", Improvement: 100}},
 		{"memory short on both pods: more memory", []placement.PodPlacement{web1, web2}, 10,
 			both(kevAskMemoryShort), &placement.RebalanceDecisionResponse{
-				Action: resize, ContainerName: "nginx", TargetMemory: "96Mi", Improvement: 100}},
+				Action: resize, ContainerName: "app", TargetMemory: "96Mi", Improvement: 100}},
 		{"half the pods short is not a majority", []placement.PodPlacement{web1, web2}, 10,
 			[]kevPodReview{review(web1, yes(kevAskCPUShort), 30, true), review(web2, nil, 30, true)}, nil},
 		{"every pod can lose one: one pod fewer", []placement.PodPlacement{web1, web2}, 10,
@@ -197,9 +210,8 @@ func TestKevDecideRebalance(t *testing.T) {
 		return n
 	}
 	pod := func(name, node string) placement.PodPlacement {
-		return placement.PodPlacement{PodName: name, NodeName: node, Phase: "Running", Containers: []placement.ContainerInfo{{
-			Name: "nginx", CPURequest: "100m", CPUUsed: "180m", MemoryRequest: "64Mi", MemoryUsed: "30Mi",
-		}}}
+		return placement.PodPlacement{PodName: name, NodeName: node, Phase: "Running",
+			Containers: []placement.ContainerInfo{containerUsing("180m")}}
 	}
 	const (
 		scale = orchestrationv1alpha1.RebalanceActionAdjustReplicas
