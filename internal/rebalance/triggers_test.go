@@ -34,6 +34,7 @@ import (
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	placementserver "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/placement-server"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/datasource"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
 )
 
@@ -151,8 +152,8 @@ func newTestTriggerEvaluator(t *testing.T, objs ...client.Object) *TriggerEvalua
 	}
 	c := builder.Build()
 
-	metricsClient := metricsfake.NewSimpleClientset() //nolint:staticcheck // see pressure_test.go
-	pressure := NewNodePressureEvaluator(c, metricsClient, 0.90)
+	liveUsage := datasource.MetricsServer{Client: metricsfake.NewSimpleClientset()} //nolint:staticcheck // see pressure_test.go
+	pressure := NewNodePressureEvaluator(c, liveUsage, 0.90)
 	return NewTriggerEvaluator(c, placementserver.NewEAOSettings(testEAOGVK), pressure, DefaultMinPendingPodAge)
 }
 

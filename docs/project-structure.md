@@ -13,6 +13,10 @@ pkg/
   placement/
     types.go                           # Shared wire types (PlacementContext, DecisionResponse,
                                        # NodeScore) — importable by both operator and scheduler
+  datasource/                          # What we read from other tools; never imports internal/
+    datasource.go                      # LiveUsage and UsageHistory — a new tool implements one or both
+    metrics_server.go                  # LiveUsage from the metrics.k8s.io API
+    prometheus.go                      # UsageHistory from a Prometheus (PROMETHEUS_URL)
 internal/
   controller/
     orchestrationprofile_controller.go # Main reconciler
@@ -22,7 +26,7 @@ internal/
     op_status.go                       # Status computation + event recording
     op_pod_discovery.go                # Pod resolution (OwnerReference walk)
     op_constants.go                    # Status enum + event reason constants
-  decision/
+  placement-server/
     server.go                          # PlacementServer HTTP service (:8090)
                                        #   POST /api/v1/placement/filter    (plugin energy gate)
                                        #   POST /api/v1/placement/score     (plugin AI scoring)

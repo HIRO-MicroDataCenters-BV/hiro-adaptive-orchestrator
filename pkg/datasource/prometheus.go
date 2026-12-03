@@ -1,0 +1,113 @@
+/*
+Copyright 2026 HIRO Adaptive Orchestrator.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package datasource
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"strings"
+	"time"
+
+	promapi "github.com/prometheus/client_golang/api"
+	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+)
+
+// DefaultPrometheusTimeout limits all queries of one request.
+const DefaultPrometheusTimeout = 3 * time.Second
+
+// Prometheus is the UsageHistory of any server with the Prometheus query API that scrapes the kubelet's cAdvisor.
+type Prometheus struct {
+	API     promv1.API
+	Timeout time.Duration
+}
+
+// NewPrometheus returns a source for the Prometheus at url.
+func NewPrometheus(url string, timeout time.Duration) (Prometheus, error) {
+	client, err := promapi.NewClient(promapi.Config{Address: url})
+	if err != nil {
+		return Prometheus{}, fmt.Errorf("prometheus client for %q: %w", url, err)
+	}
+	return Prometheus{API: promv1.NewAPI(client), Timeout: timeout}, nil
+}
+
+// ContainersHistory runs one query per value; a failed one leaves out just its own value.
+func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pods []string,
+	window time.Duration) (map[string]map[string]ContainerHistory, error) {
+	if len(pods) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
+	defer cancel()
+
+	names := make([]string, len(pods))
+	for i := range pods {
+		names[i] = regexp.QuoteMeta(pods[i])
+	}
+	sel := fmt.Sprintf(`namespace=%q,pod=~%q,container!="",container!="POD"`, namespace, strings.Join(names, "|"))
+	win := model.Duration(window).String()
+
+	history := map[string]map[string]ContainerHistory{}
+	var errs []error
+	query := func(value, promql string, set func(*ContainerHistory, float64)) {
+		v, _, err := p.API.Query(ctx, promql, time.Now())
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s query: %w", value, err))
+			return
+		}
+		vec, _ := v.(model.Vector)
+		for _, sample := range vec {
+			if math.IsNaN(float64(sample.Value)) {
+				continue // a NaN answer is unknown, never a value in the request
+			}
+			pod, container := string(sample.Metric["pod"]), string(sample.Metric["container"])
+			if history[pod] == nil {
+				history[pod] = map[string]ContainerHistory{}
+			}
+			h, found := history[pod][container]
+			if !found {
+				h.Peak = corev1.ResourceList{}
+			}
+			set(&h, float64(sample.Value))
+			history[pod][container] = h
+		}
+	}
+
+	query("cpu peak", fmt.Sprintf(
+		`max by (pod, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{%s}[5m])[%s:1m]))`,
+		sel, win), func(h *ContainerHistory, cores float64) {
+		h.Peak[corev1.ResourceCPU] = *resource.NewMilliQuantity(int64(math.Round(cores*1000)), resource.DecimalSI)
+	})
+	query("memory peak", fmt.Sprintf(
+		`max by (pod, container) (max_over_time(container_memory_working_set_bytes{%s}[%s]))`,
+		sel, win), func(h *ContainerHistory, bytes float64) {
+		h.Peak[corev1.ResourceMemory] = *resource.NewQuantity(int64(bytes), resource.BinarySI)
+	})
+	query("cpu throttled", fmt.Sprintf(
+		`sum by (pod, container) (increase(container_cpu_cfs_throttled_periods_total{%[1]s}[%[2]s]))`+
+			// At least 1 period: a container idle all window ran no periods, so it was never throttled (0, not 0/0).
+			` / clamp_min(sum by (pod, container) (increase(container_cpu_cfs_periods_total{%[1]s}[%[2]s])), 1)`,
+		sel, win), func(h *ContainerHistory, share float64) {
+		h.CPUThrottled = &share
+	})
+	return history, errors.Join(errs...)
+}

@@ -27,6 +27,8 @@ import (
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/datasource"
 )
 
 // newTestNode returns a Node with a fixed allocatable capacity (4 CPU, 8Gi
@@ -75,7 +77,7 @@ func newTestPressureEvaluator(t *testing.T, node *corev1.Node, metrics *metricsv
 	if err := metricsClient.Tracker().Create(gvr, metrics, ""); err != nil {
 		t.Fatalf("seeding node metrics: %v", err)
 	}
-	return NewNodePressureEvaluator(c, metricsClient, threshold)
+	return NewNodePressureEvaluator(c, datasource.MetricsServer{Client: metricsClient}, threshold)
 }
 
 func TestNodePressureEvaluator_UnderThreshold(t *testing.T) {
@@ -159,7 +161,7 @@ func TestNodePressureEvaluator_MetricsServerUnavailable(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(node).Build()
 	metricsClient := metricsfake.NewSimpleClientset() //nolint:staticcheck // no NodeMetrics registered — Get() will 404
 
-	evaluator := NewNodePressureEvaluator(c, metricsClient, 0.90)
+	evaluator := NewNodePressureEvaluator(c, datasource.MetricsServer{Client: metricsClient}, 0.90)
 	_, _, err := evaluator.EvaluateCPUPressure(context.Background(), "node-d")
 	if err == nil {
 		t.Fatal("expected error when metrics-server has no data for the node, got nil")

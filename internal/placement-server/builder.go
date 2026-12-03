@@ -23,13 +23,13 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	metricsv "k8s.io/metrics/pkg/client/clientset/versioned"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/observability/metrics"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/utils"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/datasource"
 )
 
 // Never Ever delete this comments as they are used by kubebuilder to generate RBAC permissions for the controller.
@@ -70,33 +70,42 @@ type DecisionContextBuilder struct {
 	// and reads its decision (EAO_RUN_NOW_ACTIONS / EAO_HOLD_ACTIONS).
 	eaoSettings EAOSettings
 
-	// metricsClient reads live node and pod usage from metrics-server; nil leaves usage unknown.
-	metricsClient metricsv.Interface
+	// liveUsage reads what nodes and containers use now; nil leaves it unknown.
+	liveUsage datasource.LiveUsage
 
-	// usage reads each container's usage over a window from Prometheus; its zero value is off.
-	usage UsageSource
+	// usageHistory reads each container's usage over usageWindow; nil leaves it unknown.
+	usageHistory datasource.UsageHistory
+
+	// usageWindow is also how recent an OOM kill must be to count, so it applies without a usageHistory too.
+	usageWindow time.Duration
 }
+
+// DefaultUsageWindow is how far back each container's usage looks; a day covers a daily peak.
+const DefaultUsageWindow = 24 * time.Hour
 
 // NewDecisionContextBuilder creates a new builder.
 //
 // client:             the same client.Client the reconciler uses (informer cache)
 // profileIndexField:  the ProfileByAppRefIndex constant from op_index.go
 // eaoSettings:        how to find an app's EAO and read its decision
-// metricsClient:      metrics-server client for live usage; nil leaves usage unknown
-// usage:              Prometheus usage over a window; UsageSource{} leaves it off
+// liveUsage:          what nodes and containers use now; nil leaves it unknown
+// usageHistory:       each container's usage over usageWindow; nil leaves it unknown
+// usageWindow:        the span of usageHistory and of the OOM kills that count
 func NewDecisionContextBuilder(
 	c client.Client,
 	profileIndexField string,
 	eaoSettings EAOSettings,
-	metricsClient metricsv.Interface,
-	usage UsageSource,
+	liveUsage datasource.LiveUsage,
+	usageHistory datasource.UsageHistory,
+	usageWindow time.Duration,
 ) *DecisionContextBuilder {
 	return &DecisionContextBuilder{
 		client:            c,
 		profileIndexField: profileIndexField,
 		eaoSettings:       eaoSettings,
-		metricsClient:     metricsClient,
-		usage:             usage,
+		liveUsage:         liveUsage,
+		usageHistory:      usageHistory,
+		usageWindow:       usageWindow,
 	}
 }
 
@@ -397,13 +406,13 @@ func (b *DecisionContextBuilder) BuildRebalanceContext(
 		RebalanceContext: &RebalanceContext{
 			Reason:     reason,
 			DecisionID: decisionID,
-			CurrentPlacements: buildCurrentPlacements(pods, b.podUsed(ctx, ns), b.usage.podUsage(ctx, ns, pods),
-				time.Now().Add(-b.usage.Window)),
+			CurrentPlacements: buildCurrentPlacements(pods, b.podUsed(ctx, ns), b.podHistory(ctx, ns, pods),
+				time.Now().Add(-b.usageWindow)),
 			RebalanceState: facts.State,
 			Trigger:        facts.Trigger,
 			Workload:       facts.Workload,
 			PDB:            facts.PDB,
-			UsageWindow:    metav1.Duration{Duration: b.usage.Window},
+			UsageWindow:    metav1.Duration{Duration: b.usageWindow},
 		},
 	}
 
@@ -486,16 +495,16 @@ func toleratesAll(ctx context.Context, taints []corev1.Taint, tolerations []core
 // PodPlacement — the full layout snapshot a rebalance decision needs,
 // unlike buildCurrentPlacement's single-pod use for initial placement.
 // used is live usage by pod and container name (podUsed); nil leaves usage unknown.
-// usage is usage over the window by pod and container (podUsage); an OOM kill counts only after since.
+// history is usage over the window by pod and container (podHistory); an OOM kill counts only after since.
 func buildCurrentPlacements(pods []corev1.Pod, used map[string]map[string]corev1.ResourceList,
-	usage map[string]map[string]ContainerInfo, since time.Time) []PodPlacement {
+	history map[string]map[string]datasource.ContainerHistory, since time.Time) []PodPlacement {
 	placements := make([]PodPlacement, 0, len(pods))
 	for i := range pods {
 		placements = append(placements, PodPlacement{
 			PodName:    pods[i].Name,
 			NodeName:   pods[i].Spec.NodeName,
 			Phase:      string(pods[i].Status.Phase),
-			Containers: buildContainerInfo(&pods[i], used[pods[i].Name], usage[pods[i].Name], since),
+			Containers: buildContainerInfo(&pods[i], used[pods[i].Name], history[pods[i].Name], since),
 		})
 	}
 	return placements
@@ -505,22 +514,25 @@ func buildCurrentPlacements(pods []corev1.Pod, used map[string]map[string]corev1
 // the AI — see ContainerInfo's doc comment on why (AdjustResources needs to
 // name a specific container and see its current values).
 func buildContainerInfo(pod *corev1.Pod, used map[string]corev1.ResourceList,
-	usage map[string]ContainerInfo, since time.Time) []ContainerInfo {
+	history map[string]datasource.ContainerHistory, since time.Time) []ContainerInfo {
 	if len(pod.Spec.Containers) == 0 {
 		return nil
 	}
 	infos := make([]ContainerInfo, 0, len(pod.Spec.Containers))
 	for _, c := range pod.Spec.Containers {
-		info := usage[c.Name] // only its Prometheus fields are set, all empty when unknown
-		info.Name = c.Name
-		info.CPURequest = quantityString(c.Resources.Requests, corev1.ResourceCPU)
-		info.MemoryRequest = quantityString(c.Resources.Requests, corev1.ResourceMemory)
-		info.CPULimit = quantityString(c.Resources.Limits, corev1.ResourceCPU)
-		info.MemoryLimit = quantityString(c.Resources.Limits, corev1.ResourceMemory)
-		info.CPUUsed = quantityString(used[c.Name], corev1.ResourceCPU)
-		info.MemoryUsed = quantityString(used[c.Name], corev1.ResourceMemory)
-		info.OOMKilled = oomKilledSince(pod.Status.ContainerStatuses, c.Name, since)
-		infos = append(infos, info)
+		infos = append(infos, ContainerInfo{
+			Name:          c.Name,
+			CPURequest:    quantityString(c.Resources.Requests, corev1.ResourceCPU),
+			MemoryRequest: quantityString(c.Resources.Requests, corev1.ResourceMemory),
+			CPULimit:      quantityString(c.Resources.Limits, corev1.ResourceCPU),
+			MemoryLimit:   quantityString(c.Resources.Limits, corev1.ResourceMemory),
+			CPUUsed:       quantityString(used[c.Name], corev1.ResourceCPU),
+			MemoryUsed:    quantityString(used[c.Name], corev1.ResourceMemory),
+			CPUP95:        quantityString(history[c.Name].Peak, corev1.ResourceCPU),
+			MemoryMax:     quantityString(history[c.Name].Peak, corev1.ResourceMemory),
+			CPUThrottled:  history[c.Name].CPUThrottled,
+			OOMKilled:     oomKilledSince(pod.Status.ContainerStatuses, c.Name, since),
+		})
 	}
 	return infos
 }
@@ -541,25 +553,34 @@ func oomKilledSince(statuses []corev1.ContainerStatus, name string, since time.T
 	return false
 }
 
-// podUsed returns live usage by pod and container name in namespace; nil when metrics-server is unavailable.
+// podUsed returns live usage by pod and container name in namespace; nil when it's unavailable.
 func (b *DecisionContextBuilder) podUsed(ctx context.Context, namespace string) map[string]map[string]corev1.ResourceList {
-	if b.metricsClient == nil {
+	if b.liveUsage == nil {
 		return nil
 	}
-	list, err := b.metricsClient.MetricsV1beta1().PodMetricses(namespace).List(ctx, metav1.ListOptions{})
+	used, err := b.liveUsage.ContainersUsage(ctx, namespace)
 	if err != nil {
 		logf.FromContext(ctx).V(1).Info("builder: pod usage unavailable, used left empty", "namespace", namespace, "err", err)
 		return nil
 	}
-	used := make(map[string]map[string]corev1.ResourceList, len(list.Items))
-	for i := range list.Items {
-		containers := make(map[string]corev1.ResourceList, len(list.Items[i].Containers))
-		for _, c := range list.Items[i].Containers {
-			containers[c.Name] = c.Usage
-		}
-		used[list.Items[i].Name] = containers
-	}
 	return used
+}
+
+// podHistory returns the pods' usage over usageWindow by pod and container name; what is unavailable is left out.
+func (b *DecisionContextBuilder) podHistory(ctx context.Context, namespace string,
+	pods []corev1.Pod) map[string]map[string]datasource.ContainerHistory {
+	if b.usageHistory == nil {
+		return nil
+	}
+	names := make([]string, len(pods))
+	for i := range pods {
+		names[i] = pods[i].Name
+	}
+	history, err := b.usageHistory.ContainersHistory(ctx, namespace, names, b.usageWindow)
+	if err != nil {
+		logf.FromContext(ctx).V(1).Info("builder: usage history incomplete, fields left empty", "namespace", namespace, "err", err)
+	}
+	return history
 }
 
 // quantityString returns list[name]'s string form, or "" if list is nil or

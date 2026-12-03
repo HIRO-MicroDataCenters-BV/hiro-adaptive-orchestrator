@@ -21,22 +21,19 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	metricsv "k8s.io/metrics/pkg/client/clientset/versioned"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/observability/metrics"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/datasource"
 )
 
 // DefaultNodePressureThreshold is the fraction of a node's allocatable
-// capacity, measured against live usage from metrics-server, above which
-// the node is considered under enough pressure to warrant rebalancing a pod
-// away from it.
+// capacity, measured against live usage, above which the node is considered
+// under enough pressure to warrant rebalancing a pod away from it.
 const DefaultNodePressureThreshold = 0.90
 
-// NodePressureEvaluator computes node-level CPU/Memory pressure from
-// metrics-server's live usage data (metrics.k8s.io).
+// NodePressureEvaluator computes node-level CPU/Memory pressure from live usage.
 //
 // CPU and Memory are evaluated independently via EvaluateCPUPressure and
 // EvaluateMemoryPressure — each is self-contained (fetches what it needs
@@ -44,24 +41,24 @@ const DefaultNodePressureThreshold = 0.90
 // applies to the declared condition without any shared-fetch bookkeeping
 // between them.
 //
-// metrics-server is an optional cluster component. Both methods return a
-// descriptive error when it's unavailable so callers can treat CPU/Memory
-// conditions as "not currently evaluable" rather than crashing — the same
-// soft-fail posture used for the optional EnergyAwareOrchestration CRD in
-// internal/placement-server.
+// The tool behind liveUsage (metrics-server) is an optional cluster component.
+// Both methods return a descriptive error when it's unavailable so callers can
+// treat CPU/Memory conditions as "not currently evaluable" rather than crashing
+// — the same soft-fail posture used for the optional EnergyAwareOrchestration
+// CRD in internal/placement-server.
 type NodePressureEvaluator struct {
-	client        client.Client
-	metricsClient metricsv.Interface
-	threshold     float64
+	client    client.Client
+	liveUsage datasource.LiveUsage
+	threshold float64
 }
 
 // NewNodePressureEvaluator creates a NodePressureEvaluator. threshold <= 0
 // uses DefaultNodePressureThreshold.
-func NewNodePressureEvaluator(c client.Client, metricsClient metricsv.Interface, threshold float64) *NodePressureEvaluator {
+func NewNodePressureEvaluator(c client.Client, liveUsage datasource.LiveUsage, threshold float64) *NodePressureEvaluator {
 	if threshold <= 0 {
 		threshold = DefaultNodePressureThreshold
 	}
-	return &NodePressureEvaluator{client: c, metricsClient: metricsClient, threshold: threshold}
+	return &NodePressureEvaluator{client: c, liveUsage: liveUsage, threshold: threshold}
 }
 
 // EvaluateCPUPressure reports whether the node's live CPU usage is at or
@@ -95,8 +92,8 @@ func (e *NodePressureEvaluator) readMemory(ctx context.Context, nodeName string)
 	return e.read(ctx, nodeName, corev1.ResourceMemory)
 }
 
-// read fetches the node's allocatable capacity and metrics-server's
-// live usage, then compares the ratio for resourceName (the ResourceList
+// read fetches the node's allocatable capacity and its live usage,
+// then compares the ratio for resourceName (the ResourceList
 // map key — "cpu" or "memory" — identifying which entry of the node's data
 // to check) against the configured threshold.
 func (e *NodePressureEvaluator) read(
@@ -114,14 +111,14 @@ func (e *NodePressureEvaluator) read(
 		return pressureReading{}, nil
 	}
 
-	nodeMetrics, err := e.metricsClient.MetricsV1beta1().NodeMetricses().Get(ctx, nodeName, metav1.GetOptions{})
+	used, err := e.liveUsage.NodeUsage(ctx, nodeName)
 	if err != nil {
 		metrics.RebalancePressureQueriesTotal.WithLabelValues(metrics.PressureResultUnavailable).Inc()
-		return pressureReading{}, fmt.Errorf("fetching metrics-server usage for node %s: %w", nodeName, err)
+		return pressureReading{}, fmt.Errorf("fetching live usage for node %s: %w", nodeName, err)
 	}
 	metrics.RebalancePressureQueriesTotal.WithLabelValues(metrics.PressureResultSuccess).Inc()
 
-	usage := nodeMetrics.Usage[resourceName]
+	usage := used[resourceName]
 	r := pressureReading{
 		ratio:     float64(usage.MilliValue()) / float64(allocatable.MilliValue()),
 		threshold: e.threshold,

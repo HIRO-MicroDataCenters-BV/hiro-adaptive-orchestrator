@@ -51,6 +51,7 @@ import (
 	placementserver "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/placement-server"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/rebalance"
 	webhookv1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/webhook/v1"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/datasource"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -280,7 +281,7 @@ func main() {
 	//
 	// This field index enables O(1) profile lookups in:
 	//   - internal/controller/op_watchers.go  (pod/workload → profile mapping)
-	//   - internal/decision/builder.go        (pod → governing profile lookup)
+	//   - internal/placement-server/builder.go (pod → governing profile lookup)
 	//
 	// IMPORTANT: must be registered before the cache starts (before mgr.Start).
 	// Registering after cache start will panic.
@@ -451,17 +452,18 @@ func main() {
 	setupLog.Info("EAO action mapping configured",
 		"runNow", eaoSettings.VerdictConfig.RunNowActions, "hold", eaoSettings.VerdictConfig.HoldActions)
 
-	// metricsClient talks to metrics-server (metrics.k8s.io) for the
-	// CPUThreshold/MemoryThreshold trigger conditions and the live usage in
-	// each decision request. metrics-server is an optional cluster component —
-	// both soft-fail when it's unavailable, so this client is safe to construct unconditionally.
+	// liveUsage is metrics-server (metrics.k8s.io), for the CPUThreshold/MemoryThreshold
+	// trigger conditions and the live usage in each decision request. It's an optional
+	// cluster component — both soft-fail when it's unavailable, so this client is safe
+	// to construct unconditionally.
 	metricsClient, err := metricsclientset.NewForConfig(restConfig)
 	if err != nil {
 		setupLog.Error(err, "unable to create metrics-server client")
 		os.Exit(1)
 	}
+	liveUsage := datasource.MetricsServer{Client: metricsClient}
 
-	// usageSource adds each container's usage over a window from Prometheus to rebalance requests.
+	// usageHistory adds each container's usage over a window to rebalance requests, from Prometheus.
 	// An empty PROMETHEUS_URL leaves it off; the window also bounds which OOM kills count.
 	usageWindow := parseDurationEnv("REBALANCE_USAGE_WINDOW")
 	if usageWindow <= 0 {
@@ -469,13 +471,16 @@ func main() {
 	}
 	prometheusTimeout := parseDurationEnv("PROMETHEUS_TIMEOUT")
 	if prometheusTimeout <= 0 {
-		prometheusTimeout = placementserver.DefaultPrometheusTimeout
+		prometheusTimeout = datasource.DefaultPrometheusTimeout
 	}
 	prometheusURL := os.Getenv("PROMETHEUS_URL")
-	usageSource, err := placementserver.NewUsageSource(prometheusURL, usageWindow, prometheusTimeout)
-	if err != nil {
-		setupLog.Error(err, "invalid PROMETHEUS_URL")
-		os.Exit(1)
+	var usageHistory datasource.UsageHistory
+	if prometheusURL != "" {
+		usageHistory, err = datasource.NewPrometheus(prometheusURL, prometheusTimeout)
+		if err != nil {
+			setupLog.Error(err, "invalid PROMETHEUS_URL")
+			os.Exit(1)
+		}
 	}
 	setupLog.Info("Rebalance usage history configured",
 		"prometheusURL", prometheusURL, "window", usageWindow, "timeout", prometheusTimeout)
@@ -484,8 +489,9 @@ func main() {
 		mgr.GetClient(),
 		controller.ProfileByAppRefIndex,
 		eaoSettings,
-		metricsClient,
-		usageSource,
+		liveUsage,
+		usageHistory,
+		usageWindow,
 	)
 
 	// Register the pod scheduler MutatingAdmissionWebhook.
@@ -659,7 +665,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	pressureEvaluator := rebalance.NewNodePressureEvaluator(mgr.GetClient(), metricsClient, rebalanceNodePressureThreshold)
+	pressureEvaluator := rebalance.NewNodePressureEvaluator(mgr.GetClient(), liveUsage, rebalanceNodePressureThreshold)
 	triggerEvaluator := rebalance.NewTriggerEvaluator(
 		mgr.GetClient(), eaoSettings, pressureEvaluator, rebalanceMinPendingPodAge,
 	)

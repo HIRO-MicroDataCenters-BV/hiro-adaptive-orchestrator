@@ -19,7 +19,10 @@ package placementserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -34,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/datasource"
 )
 
 var testEAOGVK = schema.GroupVersionKind{Group: "eas.hiro.io", Version: "v1", Kind: "EnergyAwareOrchestration"}
@@ -132,7 +136,7 @@ func newTestBuilder(t *testing.T, objs ...client.Object) *DecisionContextBuilder
 		WithIndex(&corev1.Pod{}, PodNodeNameIndex, PodNodeNameIndexFunc).
 		Build()
 
-	return NewDecisionContextBuilder(c, testProfileIndexField, NewEAOSettings(testEAOGVK), nil, UsageSource{})
+	return NewDecisionContextBuilder(c, testProfileIndexField, NewEAOSettings(testEAOGVK), nil, nil, time.Hour)
 }
 
 func TestBuildRebalanceContext_AssemblesPlacementsAndCandidateNodes(t *testing.T) {
@@ -244,7 +248,7 @@ func TestBuildRebalanceContext_LiveUsageFromMetricsServer(t *testing.T) {
 	nodeA, nodeB := sizedNode("node-a", nil), sizedNode("node-b", nil)
 	pod := withRequests(testAppPod("app-a-1", "node-a", corev1.PodRunning), "uid-1", "500m", "256Mi")
 	b := newTestBuilder(t, testAppDeployment(), nodeA, nodeB, pod)
-	b.metricsClient = fakeMetrics(t,
+	b.liveUsage = datasource.MetricsServer{Client: fakeMetrics(t,
 		&metricsv1beta1.NodeMetrics{
 			ObjectMeta: metav1.ObjectMeta{Name: "node-a"},
 			Usage: corev1.ResourceList{
@@ -257,7 +261,7 @@ func TestBuildRebalanceContext_LiveUsageFromMetricsServer(t *testing.T) {
 				corev1.ResourceCPU: resource.MustParse("420m"), corev1.ResourceMemory: resource.MustParse("200Mi"),
 			}}},
 		},
-	)
+	)}
 
 	req, err := b.BuildRebalanceContext(context.Background(), testRebalanceProfile(false), testDecisionID, "",
 		RebalanceFacts{})
@@ -283,6 +287,86 @@ func TestBuildRebalanceContext_LiveUsageFromMetricsServer(t *testing.T) {
 	c := req.RebalanceContext.CurrentPlacements[0].Containers[0]
 	if c.CPUUsed != "420m" || c.MemoryUsed != "200Mi" {
 		t.Errorf("container used = cpu %q memory %q, want 420m and 200Mi", c.CPUUsed, c.MemoryUsed)
+	}
+}
+
+func TestBuildCurrentPlacements_AddsHistoryAndRecentOOMKills(t *testing.T) {
+	now := time.Now()
+	ended := func(reason string, ago time.Duration) *corev1.ContainerStateTerminated {
+		return &corev1.ContainerStateTerminated{Reason: reason, FinishedAt: metav1.NewTime(now.Add(-ago))}
+	}
+	pod := func(name string, current, last *corev1.ContainerStateTerminated) corev1.Pod {
+		return corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
+			Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
+				Name:                 "app",
+				State:                corev1.ContainerState{Terminated: current},
+				LastTerminationState: corev1.ContainerState{Terminated: last},
+			}}},
+		}
+	}
+	pods := []corev1.Pod{
+		pod("oom-then-restarted", nil, ended("OOMKilled", time.Minute)),
+		pod("oom-not-restarted-yet", ended("OOMKilled", time.Minute), nil),
+		pod("oom-before-the-window", nil, ended("OOMKilled", 2*time.Hour)),
+		pod("other-exit", nil, ended("Error", time.Minute)),
+		pod("never-ended", nil, nil),
+	}
+	throttled := 0.25
+	history := map[string]map[string]datasource.ContainerHistory{"oom-then-restarted": {"app": {
+		Peak: corev1.ResourceList{
+			corev1.ResourceCPU: resource.MustParse("4m"), corev1.ResourceMemory: resource.MustParse("14Mi"),
+		},
+		CPUThrottled: &throttled,
+	}}}
+
+	got := buildCurrentPlacements(pods, nil, history, now.Add(-time.Hour))
+
+	wantOOM := []bool{true, true, false, false, false}
+	for i, p := range got {
+		if c := p.Containers[0]; c.OOMKilled != wantOOM[i] {
+			t.Errorf("%s: oomKilled = %v, want %v", p.PodName, c.OOMKilled, wantOOM[i])
+		}
+	}
+	if c := got[0].Containers[0]; c.Name != "app" || c.CPUP95 != "4m" || c.MemoryMax != "14Mi" || c.CPUThrottled != &throttled {
+		t.Errorf("history didn't land on its own container: %+v", c)
+	}
+	if c := got[1].Containers[0]; c.CPUP95 != "" || c.MemoryMax != "" || c.CPUThrottled != nil {
+		t.Errorf("another pod's history leaked in: %+v", c)
+	}
+}
+
+// partialHistory answers only the cpu peak, with an error for the rest, and records what it was asked.
+type partialHistory struct {
+	pods   []string
+	window time.Duration
+}
+
+func (h *partialHistory) ContainersHistory(_ context.Context, _ string, pods []string,
+	window time.Duration) (map[string]map[string]datasource.ContainerHistory, error) {
+	h.pods, h.window = pods, window
+	return map[string]map[string]datasource.ContainerHistory{"app-a-1": {"app": {
+		Peak: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("90m")},
+	}}}, errors.New("memory peak query: boom")
+}
+
+func TestBuildRebalanceContext_KeepsPartialHistory(t *testing.T) {
+	pod := withRequests(testAppPod("app-a-1", "node-a", corev1.PodRunning), "uid-1", "100m", "64Mi")
+	b := newTestBuilder(t, testAppDeployment(), testNode("node-a", true), pod)
+	history := &partialHistory{}
+	b.usageHistory = history
+
+	req, err := b.BuildRebalanceContext(context.Background(), testRebalanceProfile(false), testDecisionID, "",
+		RebalanceFacts{})
+	if err != nil {
+		t.Fatalf("BuildRebalanceContext: %v", err)
+	}
+	if !slices.Equal(history.pods, []string{"app-a-1"}) || history.window != time.Hour {
+		t.Errorf("asked for pods %v over %v, want [app-a-1] over 1h", history.pods, history.window)
+	}
+	if c := req.RebalanceContext.CurrentPlacements[0].Containers[0]; c.CPUP95 != "90m" || c.MemoryMax != "" {
+		t.Errorf("container = %+v, want the cpu peak kept and the memory one empty", c)
 	}
 }
 

@@ -95,25 +95,21 @@ func (b *DecisionContextBuilder) buildNodeStats(
 	return stats
 }
 
-// nodeUsed returns each node's live usage from metrics-server; nil when it's unavailable.
+// nodeUsed returns each node's live usage; nil when it's unavailable.
 func (b *DecisionContextBuilder) nodeUsed(ctx context.Context) map[string]corev1.ResourceList {
-	if b.metricsClient == nil {
+	if b.liveUsage == nil {
 		return nil
 	}
-	list, err := b.metricsClient.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{})
+	used, err := b.liveUsage.NodesUsage(ctx)
 	if err != nil {
 		// V(1): every request would log it on a cluster without metrics-server.
 		logf.FromContext(ctx).V(1).Info("builder: node usage unavailable, used left null", "err", err)
 		return nil
 	}
-	used := make(map[string]corev1.ResourceList, len(list.Items))
-	for i := range list.Items {
-		used[list.Items[i].Name] = list.Items[i].Usage
-	}
 	return used
 }
 
-// addUsed fills Used for each resource the node reports and metrics-server measured.
+// addUsed fills Used for each resource the node reports and the live usage covers.
 func addUsed(stat *NodeStat, used corev1.ResourceList) {
 	for name, q := range used {
 		r, ok := stat.Resources[string(name)]

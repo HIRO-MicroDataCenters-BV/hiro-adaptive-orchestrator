@@ -44,6 +44,7 @@ import (
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	placementserver "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/placement-server"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/datasource"
 )
 
 // testProfileIndexField mirrors controller.ProfileByAppRefIndex without
@@ -120,13 +121,13 @@ func newTestReconcilerWithAgent(t *testing.T, agentURL string, objs ...client.Ob
 		Build()
 
 	writer := NewStateWriter(c, c, record.NewFakeRecorder(256), HistoryConfig{})
-	metricsClient := metricsfake.NewSimpleClientset() //nolint:staticcheck // see pressure_test.go
-	pressure := NewNodePressureEvaluator(c, metricsClient, 0.90)
+	liveUsage := datasource.MetricsServer{Client: metricsfake.NewSimpleClientset()} //nolint:staticcheck // see pressure_test.go
+	pressure := NewNodePressureEvaluator(c, liveUsage, 0.90)
 	eaoSettings := placementserver.NewEAOSettings(testEAOGVK)
 	evaluator := NewTriggerEvaluator(c, eaoSettings, pressure, DefaultMinPendingPodAge)
 
-	contextBuilder := placementserver.NewDecisionContextBuilder(c, testProfileIndexField, eaoSettings, metricsClient,
-		placementserver.UsageSource{})
+	contextBuilder := placementserver.NewDecisionContextBuilder(c, testProfileIndexField, eaoSettings, liveUsage,
+		nil, time.Hour)
 	decisionClient := placementserver.NewDecisionClient(agentURL, "", 200*time.Millisecond)
 
 	decisionStore := placementserver.NewDecisionStore(0)
