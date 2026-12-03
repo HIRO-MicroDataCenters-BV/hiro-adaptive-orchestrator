@@ -85,8 +85,8 @@ func podSize(pod placement.PodPlacement) (*corev1.Pod, bool) {
 func podUsed(pod placement.PodPlacement) map[string]int64 {
 	used := map[string]int64{}
 	for _, c := range pod.Containers {
-		used[corev1.ResourceCPU.String()] += c.Used.Cpu().MilliValue()
-		used[corev1.ResourceMemory.String()] += c.Used.Memory().Value()
+		used[corev1.ResourceCPU.String()] += c.UsedNow.Cpu().MilliValue()
+		used[corev1.ResourceMemory.String()] += c.UsedNow.Memory().Value()
 	}
 	return used
 }
@@ -99,9 +99,9 @@ func withoutPod(n placement.NodeStat, requests, used map[string]int64) placement
 			left := *r.Requested - requests[name]
 			r.Requested = &left
 		}
-		if r.Used != nil {
-			left := *r.Used - used[name] // the scorer takes the higher of requested and used, so the pod must leave both
-			r.Used = &left
+		if r.UsedNow != nil {
+			left := *r.UsedNow - used[name] // the scorer takes the higher of requested and used, so the pod must leave both
+			r.UsedNow = &left
 		}
 		resources[name] = r
 	}

@@ -52,7 +52,7 @@ func NewPrometheus(url string, timeout time.Duration) (Prometheus, error) {
 
 // ContainersHistory runs one query per value; a failed one leaves out just its own value.
 func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pods []string,
-	window, recentWindow time.Duration) (map[string]map[string]ContainerHistory, error) {
+	longTermWindow, recentWindow time.Duration) (map[string]map[string]ContainerHistory, error) {
 	if len(pods) == 0 {
 		return nil, nil
 	}
@@ -64,7 +64,7 @@ func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pod
 		names[i] = regexp.QuoteMeta(pods[i])
 	}
 	sel := fmt.Sprintf(`namespace=%q,pod=~%q,container!="",container!="POD"`, namespace, strings.Join(names, "|"))
-	win := model.Duration(window).String()
+	longTerm := model.Duration(longTermWindow).String()
 
 	history := map[string]map[string]ContainerHistory{}
 	var errs []error
@@ -85,7 +85,7 @@ func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pod
 			}
 			h, found := history[pod][container]
 			if !found {
-				h.Peak = corev1.ResourceList{}
+				h.UsedLongTermPeak = corev1.ResourceList{}
 			}
 			set(&h, float64(sample.Value))
 			history[pod][container] = h
@@ -95,29 +95,29 @@ func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pod
 	cpu := func(cores float64) resource.Quantity {
 		return *resource.NewMilliQuantity(int64(math.Round(cores*1000)), resource.DecimalSI)
 	}
-	query("cpu recent", fmt.Sprintf(
+	query("cpu recent average", fmt.Sprintf(
 		// Only a container running both at the window's start and now: rate reads a younger one too low.
 		`max by (pod, container) (rate(container_cpu_usage_seconds_total{%[1]s}[%[2]s])`+
 			` and container_cpu_usage_seconds_total{%[1]s} offset %[2]s and container_cpu_usage_seconds_total{%[1]s})`,
 		sel, model.Duration(recentWindow)), func(h *ContainerHistory, cores float64) {
-		h.Recent = corev1.ResourceList{corev1.ResourceCPU: cpu(cores)}
+		h.UsedRecentAverage = corev1.ResourceList{corev1.ResourceCPU: cpu(cores)}
 	})
 	query("cpu peak", fmt.Sprintf(
 		`max by (pod, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{%s}[5m])[%s:1m]))`,
-		sel, win), func(h *ContainerHistory, cores float64) {
-		h.Peak[corev1.ResourceCPU] = cpu(cores)
+		sel, longTerm), func(h *ContainerHistory, cores float64) {
+		h.UsedLongTermPeak[corev1.ResourceCPU] = cpu(cores)
 	})
 	query("memory peak", fmt.Sprintf(
 		`max by (pod, container) (max_over_time(container_memory_working_set_bytes{%s}[%s]))`,
-		sel, win), func(h *ContainerHistory, bytes float64) {
-		h.Peak[corev1.ResourceMemory] = *resource.NewQuantity(int64(bytes), resource.BinarySI)
+		sel, longTerm), func(h *ContainerHistory, bytes float64) {
+		h.UsedLongTermPeak[corev1.ResourceMemory] = *resource.NewQuantity(int64(bytes), resource.BinarySI)
 	})
 	query("cpu throttled", fmt.Sprintf(
 		`sum by (pod, container) (increase(container_cpu_cfs_throttled_periods_total{%[1]s}[%[2]s]))`+
 			// At least 1 period: a container idle all window ran no periods, so it was never throttled (0, not 0/0).
 			` / clamp_min(sum by (pod, container) (increase(container_cpu_cfs_periods_total{%[1]s}[%[2]s])), 1)`,
-		sel, win), func(h *ContainerHistory, share float64) {
-		h.CPUThrottled = &share
+		sel, longTerm), func(h *ContainerHistory, share float64) {
+		h.CPUThrottledLongTerm = &share
 	})
 	return history, errors.Join(errs...)
 }

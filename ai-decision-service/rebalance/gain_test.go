@@ -18,14 +18,14 @@ var tenPercent = corev1.ResourceList{
 func TestMoveGain(t *testing.T) {
 	pod := func(used corev1.ResourceList) placement.PodPlacement {
 		p := running("web-1", "n1")
-		p.Containers = []placement.ContainerInfo{{Name: "app", Requests: tenPercent, Used: used}}
+		p.Containers = []placement.ContainerInfo{{Name: "app", Requests: tenPercent, UsedNow: used}}
 		return p
 	}
 	burst := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("700m")}
 	// burstingAlone is n1 with only this pod's request on it, but 80% CPU used, 70 points of it the pod's own burst.
 	burstingAlone := sized("n1", 10)
 	cpu, used := burstingAlone.Resources["cpu"], int64(800)
-	cpu.Used = &used
+	cpu.UsedNow = &used
 	burstingAlone.Resources["cpu"] = cpu
 
 	ownBusy, ownCalm := sized("n1", 70), sized("n1", 30)

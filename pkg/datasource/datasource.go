@@ -40,18 +40,18 @@ type LiveUsage interface {
 
 // UsageHistory reads usage over a window of time.
 type UsageHistory interface {
-	// ContainersHistory is the named pods' history, by pod and container name. Recent covers recentWindow, the rest
-	// window. What couldn't be read is left out and named in the error, so the rest is still usable.
+	// ContainersHistory is the named pods' history, by pod and container name. What couldn't be read
+	// is left out and named in the error, so the rest is still usable.
 	ContainersHistory(ctx context.Context, namespace string, pods []string,
-		window, recentWindow time.Duration) (map[string]map[string]ContainerHistory, error)
+		longTermWindow, recentWindow time.Duration) (map[string]map[string]ContainerHistory, error)
 }
 
 // ContainerHistory is one container's usage over time; what is unknown is left out.
 type ContainerHistory struct {
-	// Recent is the average cpu use; left out for a container that didn't run the whole recentWindow.
-	Recent corev1.ResourceList
-	// Peak is the use a request has to cover: the 95th percentile of cpu, the maximum of memory.
-	Peak corev1.ResourceList
-	// CPUThrottled is the share of CPU periods throttled, 0–1.
-	CPUThrottled *float64
+	// UsedRecentAverage is the average use over recentWindow; left out for a container that didn't run all of it.
+	UsedRecentAverage corev1.ResourceList
+	// UsedLongTermPeak is the use a request has to cover: the 95th percentile of cpu, the maximum of memory.
+	UsedLongTermPeak corev1.ResourceList
+	// CPUThrottledLongTerm is the share of CPU periods throttled, 0–1.
+	CPUThrottledLongTerm *float64
 }

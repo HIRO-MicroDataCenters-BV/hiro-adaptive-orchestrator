@@ -232,7 +232,7 @@ It gets a `placement.DecisionRequest`:
 |---|---|
 | `pod` | The pod to place, with its containers' requests |
 | `aoProfile.strategy`, `aoProfile.awareness` | `Balanced` (default), `Packed` or `Spread`; which resources matter |
-| `nodeStats[]` | One entry per node. Score only the `candidate: true` ones. Each has `resources` (`allocatable`, `requested`, live `used`; CPU in millicores, memory in bytes), `appPods`, `labels` (with the zone), `taints`, `conditions` and `imagesPresent`. A null value means unknown, never zero. |
+| `nodeStats[]` | One entry per node. Score only the `candidate: true` ones. Each has `resources` (`allocatable`, `requested`, `usedNow`; CPU in millicores, memory in bytes), `appPods`, `labels` (with the zone), `taints`, `conditions` and `imagesPresent`. A null value means unknown, never zero. |
 
 **Only nodes the pod can go to are candidates.** The service has already hidden the nodes it doesn't fit on, or that would go over the Packed limit, and scores them 0 itself. If no node is left, it doesn't ask the model at all.
 
@@ -258,7 +258,7 @@ It gets `req.RebalanceContext`:
 
 | Field | |
 |---|---|
-| `currentPlacements[]` | Each pod of the app: its node, phase and containers: `requests`, `limits` and live `used`, each a list by resource name; with Prometheus, `recent` (average cpu over `recentWindow`), `peak` (p95 of cpu, maximum of memory) and `cpuThrottled` over `usageWindow`; and `oomKilled`, an out-of-memory kill inside that window |
+| `currentPlacements[]` | Each pod of the app: its node, phase and containers: `requests`, `limits` and `usedNow`, each a list by resource name; with Prometheus, `usedRecentAverage` (over `recentWindow`), `usedLongTermPeak` (p95 of cpu, maximum of memory) and `cpuThrottledLongTerm` (over `longTermWindow`); and `oomKilledLongTerm`, an out-of-memory kill inside `longTermWindow` |
 | `trigger` | What started this review, e.g. a node failure or CPU pressure, with its value and threshold |
 | `workload` | `replicas`, `minReplicas`, `maxReplicas` and `improvementThreshold` |
 | `pdb`, `history`, `cooldownUntil` | The disruption budget, recent decisions, and the cooldown |

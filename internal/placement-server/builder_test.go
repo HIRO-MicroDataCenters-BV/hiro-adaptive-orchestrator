@@ -275,19 +275,19 @@ func TestBuildRebalanceContext_LiveUsageFromMetricsServer(t *testing.T) {
 		stats[s.Name] = s
 	}
 	a := stats["node-a"].Resources
-	if a["cpu"].Used == nil || *a["cpu"].Used != 1500 || a["memory"].Used == nil || *a["memory"].Used != 2<<30 {
-		t.Errorf("node-a used = cpu %v memory %v, want 1500m and 2Gi", a["cpu"].Used, a["memory"].Used)
+	if a["cpu"].UsedNow == nil || *a["cpu"].UsedNow != 1500 || a["memory"].UsedNow == nil || *a["memory"].UsedNow != 2<<30 {
+		t.Errorf("node-a used = cpu %v memory %v, want 1500m and 2Gi", a["cpu"].UsedNow, a["memory"].UsedNow)
 	}
-	if a[testGPU].Used != nil {
-		t.Errorf("node-a GPU used = %d, want null (metrics-server doesn't measure it)", *a[testGPU].Used)
+	if a[testGPU].UsedNow != nil {
+		t.Errorf("node-a GPU used = %d, want null (metrics-server doesn't measure it)", *a[testGPU].UsedNow)
 	}
-	if nb := stats["node-b"].Resources; nb["cpu"].Used != nil {
-		t.Errorf("node-b cpu used = %d, want null (no metrics for it)", *nb["cpu"].Used)
+	if nb := stats["node-b"].Resources; nb["cpu"].UsedNow != nil {
+		t.Errorf("node-b cpu used = %d, want null (no metrics for it)", *nb["cpu"].UsedNow)
 	}
 
 	c := req.RebalanceContext.CurrentPlacements[0].Containers[0]
-	if c.Used.Cpu().String() != "420m" || c.Used.Memory().String() != "200Mi" {
-		t.Errorf("container used = %v, want 420m and 200Mi", c.Used)
+	if c.UsedNow.Cpu().String() != "420m" || c.UsedNow.Memory().String() != "200Mi" {
+		t.Errorf("container used = %v, want 420m and 200Mi", c.UsedNow)
 	}
 	if c.Requests.Cpu().String() != "500m" || c.Requests.Memory().String() != "256Mi" {
 		t.Errorf("container requests = %v, want 500m and 256Mi", c.Requests)
@@ -322,41 +322,41 @@ func TestBuildCurrentPlacements_AddsHistoryAndRecentOOMKills(t *testing.T) {
 	}
 	throttled := 0.25
 	history := map[string]map[string]datasource.ContainerHistory{"oom-then-restarted": {"app": {
-		Peak: corev1.ResourceList{
+		UsedLongTermPeak: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("4m"), corev1.ResourceMemory: resource.MustParse("14Mi"),
 		},
-		CPUThrottled: &throttled,
+		CPUThrottledLongTerm: &throttled,
 	}}}
 
 	got := buildCurrentPlacements(pods, nil, history, now.Add(-time.Hour))
 
 	wantOOM := []bool{true, true, false, false, false}
 	for i, p := range got {
-		if c := p.Containers[0]; c.OOMKilled != wantOOM[i] {
-			t.Errorf("%s: oomKilled = %v, want %v", p.PodName, c.OOMKilled, wantOOM[i])
+		if c := p.Containers[0]; c.OOMKilledLongTerm != wantOOM[i] {
+			t.Errorf("%s: oomKilled = %v, want %v", p.PodName, c.OOMKilledLongTerm, wantOOM[i])
 		}
 	}
-	if c := got[0].Containers[0]; c.Name != "app" || c.Peak.Cpu().String() != "4m" ||
-		c.Peak.Memory().String() != "14Mi" || c.CPUThrottled != &throttled {
+	if c := got[0].Containers[0]; c.Name != "app" || c.UsedLongTermPeak.Cpu().String() != "4m" ||
+		c.UsedLongTermPeak.Memory().String() != "14Mi" || c.CPUThrottledLongTerm != &throttled {
 		t.Errorf("history didn't land on its own container: %+v", c)
 	}
-	if c := got[1].Containers[0]; len(c.Peak) != 0 || c.CPUThrottled != nil {
+	if c := got[1].Containers[0]; len(c.UsedLongTermPeak) != 0 || c.CPUThrottledLongTerm != nil {
 		t.Errorf("another pod's history leaked in: %+v", c)
 	}
 }
 
 // partialHistory answers only the cpu values, with an error for the rest, and records what it was asked.
 type partialHistory struct {
-	pods                 []string
-	window, recentWindow time.Duration
+	pods                         []string
+	longTermWindow, recentWindow time.Duration
 }
 
 func (h *partialHistory) ContainersHistory(_ context.Context, _ string, pods []string,
-	window, recentWindow time.Duration) (map[string]map[string]datasource.ContainerHistory, error) {
-	h.pods, h.window, h.recentWindow = pods, window, recentWindow
+	longTermWindow, recentWindow time.Duration) (map[string]map[string]datasource.ContainerHistory, error) {
+	h.pods, h.longTermWindow, h.recentWindow = pods, longTermWindow, recentWindow
 	return map[string]map[string]datasource.ContainerHistory{"app-a-1": {"app": {
-		Recent: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("40m")},
-		Peak:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("90m")},
+		UsedRecentAverage: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("40m")},
+		UsedLongTermPeak:  corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("90m")},
 	}}}, errors.New("memory peak query: boom")
 }
 
@@ -371,17 +371,17 @@ func TestBuildRebalanceContext_KeepsPartialHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildRebalanceContext: %v", err)
 	}
-	if !slices.Equal(history.pods, []string{"app-a-1"}) || history.window != time.Hour ||
+	if !slices.Equal(history.pods, []string{"app-a-1"}) || history.longTermWindow != time.Hour ||
 		history.recentWindow != 10*time.Minute {
 		t.Errorf("asked for pods %v over %v and %v, want [app-a-1] over 1h and 10m",
-			history.pods, history.window, history.recentWindow)
+			history.pods, history.longTermWindow, history.recentWindow)
 	}
 	if w := req.RebalanceContext.RecentWindow; w == nil || w.Duration != 10*time.Minute {
 		t.Errorf("recentWindow = %v, want 10m", w)
 	}
 	c := req.RebalanceContext.CurrentPlacements[0].Containers[0]
-	if len(c.Peak) != 1 || c.Peak.Cpu().String() != "90m" || c.Recent.Cpu().String() != "40m" {
-		t.Errorf("container peak = %v recent = %v, want only the cpu ones, 90m and 40m", c.Peak, c.Recent)
+	if len(c.UsedLongTermPeak) != 1 || c.UsedLongTermPeak.Cpu().String() != "90m" || c.UsedRecentAverage.Cpu().String() != "40m" {
+		t.Errorf("container peak = %v recent = %v, want only the cpu ones, 90m and 40m", c.UsedLongTermPeak, c.UsedRecentAverage)
 	}
 }
 

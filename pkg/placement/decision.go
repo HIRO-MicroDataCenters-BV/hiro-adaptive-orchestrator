@@ -110,10 +110,10 @@ type RebalanceContext struct {
 	// none exists.
 	PDB *RebalancePDB `json:"pdb,omitempty"`
 
-	// UsageWindow is the span each container's Peak, CPUThrottled and OOMKilled cover.
-	UsageWindow metav1.Duration `json:"usageWindow"`
+	// LongTermWindow is the span of every …LongTerm value.
+	LongTermWindow metav1.Duration `json:"longTermWindow"`
 
-	// RecentWindow is the span each container's Recent covers; nil without a usage history (no Prometheus).
+	// RecentWindow is the span of every …RecentAverage value; nil without a usage history (no Prometheus).
 	RecentWindow *metav1.Duration `json:"recentWindow,omitempty"`
 }
 
@@ -208,8 +208,8 @@ type NodeResource struct {
 	// Requested sums non-terminated pods' requests, excluding the pod being placed.
 	Requested *int64 `json:"requested"`
 
-	// Used is live usage from metrics-server (CPU and memory only); null when unknown.
-	Used *int64 `json:"used"`
+	// UsedNow is live usage, over the last seconds; null when unknown.
+	UsedNow *int64 `json:"usedNow"`
 }
 
 // NodePlatform is the node's OS and runtime stack.
@@ -356,20 +356,20 @@ type ContainerInfo struct {
 	Requests corev1.ResourceList `json:"requests,omitempty"`
 	Limits   corev1.ResourceList `json:"limits,omitempty"`
 
-	// Used is live usage.
-	Used corev1.ResourceList `json:"used,omitempty"`
+	// UsedNow is live usage, over the last seconds.
+	UsedNow corev1.ResourceList `json:"usedNow,omitempty"`
 
-	// Recent is the average cpu use over RebalanceContext.RecentWindow, for a container that ran all of it.
-	Recent corev1.ResourceList `json:"recent,omitempty"`
+	// UsedRecentAverage is the average use over RecentWindow, for a container that ran all of it.
+	UsedRecentAverage corev1.ResourceList `json:"usedRecentAverage,omitempty"`
 
-	// Peak is usage over RebalanceContext.UsageWindow: p95 of cpu, maximum of memory.
-	Peak corev1.ResourceList `json:"peak,omitempty"`
+	// UsedLongTermPeak is the use over LongTermWindow a request has to cover: p95 of cpu, maximum of memory.
+	UsedLongTermPeak corev1.ResourceList `json:"usedLongTermPeak,omitempty"`
 
-	// CPUThrottled is the share of CPU periods throttled over UsageWindow, 0–1; nil when unknown.
-	CPUThrottled *float64 `json:"cpuThrottled,omitempty"`
+	// CPUThrottledLongTerm is the share of CPU periods throttled over LongTermWindow, 0–1; nil when unknown.
+	CPUThrottledLongTerm *float64 `json:"cpuThrottledLongTerm,omitempty"`
 
-	// OOMKilled is true when the container's last termination, inside UsageWindow, was an out-of-memory kill.
-	OOMKilled bool `json:"oomKilled"`
+	// OOMKilledLongTerm is true when the container's last termination, inside LongTermWindow, was an OOM kill.
+	OOMKilledLongTerm bool `json:"oomKilledLongTerm"`
 }
 
 // RebalancingConfig carries the rebalancing configuration from the profile.

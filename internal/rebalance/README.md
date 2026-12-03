@@ -743,10 +743,10 @@ Unlike Move and AdjustReplicas, the AI doesn't get to pick *which* container imp
 workload can have any number of containers, so `RebalanceDecisionResponse.ContainerName` names
 the exact one, matched by name (not position) in `resourceEnactor`
 ([`resource_enactor.go`](resource_enactor.go)). The AI sees each pod's container names,
-`requests` and `limits`; when metrics-server is running, live usage (`used`); with
-`PROMETHEUS_URL` set, average cpu over `recentWindow` (`recent`) and usage over `usageWindow`
-(`peak`/`cpuThrottled`); and
-`oomKilled` (`RebalanceContext.CurrentPlacements[].Containers`, built by
+`requests` and `limits`; when metrics-server is running, `usedNow`; with `PROMETHEUS_URL` set,
+`usedRecentAverage` (over `recentWindow`), `usedLongTermPeak` and `cpuThrottledLongTerm` (over
+`longTermWindow`); and
+`oomKilledLongTerm` (`RebalanceContext.CurrentPlacements[].Containers`, built by
 `buildContainerInfo` in `internal/placement-server/builder.go`) specifically so it can name one
 back and reason about its current values instead of proposing a change blind.
 

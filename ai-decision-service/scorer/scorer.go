@@ -72,8 +72,8 @@ func Utilization(node placement.NodeStat,
 			return nil, false
 		}
 		base := *nr.Requested
-		if nr.Used != nil {
-			base = max(base, *nr.Used) // a node busy by usage must not look empty
+		if nr.UsedNow != nil {
+			base = max(base, *nr.UsedNow) // a node busy by usage must not look empty
 		}
 		util[r] = float64(base+pod[r]) / float64(nr.Allocatable)
 	}

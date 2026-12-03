@@ -25,7 +25,7 @@ func containerUsing(cpu string) placement.ContainerInfo {
 		Requests: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi"),
 		},
-		Used: corev1.ResourceList{
+		UsedNow: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse("30Mi"),
 		},
 	}
@@ -46,7 +46,7 @@ func TestPodUse(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			spike.Recent = c.recent
+			spike.UsedRecentAverage = c.recent
 			req := placement.DecisionRequest{RebalanceContext: &placement.RebalanceContext{RecentWindow: c.window}}
 			use := podUse(req, placement.PodPlacement{Containers: []placement.ContainerInfo{spike}})
 			cpu, known := use["cpu"]

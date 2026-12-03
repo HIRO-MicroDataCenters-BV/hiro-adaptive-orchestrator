@@ -366,9 +366,9 @@ func podUse(req placement.DecisionRequest, pod placement.PodPlacement) map[strin
 		var used, requested float64
 		known := true
 		for _, c := range pod.Containers {
-			usage := c.Used
+			usage := c.UsedNow
 			if name == corev1.ResourceCPU && req.RebalanceContext.RecentWindow != nil {
-				usage = c.Recent // a short cpu spike must not change the app
+				usage = c.UsedRecentAverage // a short cpu spike must not change the app
 			}
 			u, hasUsed := usage[name]
 			r, hasRequest := c.Requests[name]

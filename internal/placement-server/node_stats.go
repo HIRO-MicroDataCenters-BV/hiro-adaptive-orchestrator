@@ -109,7 +109,7 @@ func (b *DecisionContextBuilder) nodeUsed(ctx context.Context) map[string]corev1
 	return used
 }
 
-// addUsed fills Used for each resource the node reports and the live usage covers.
+// addUsed fills UsedNow for each resource the node reports and the live usage covers.
 func addUsed(stat *NodeStat, used corev1.ResourceList) {
 	for name, q := range used {
 		r, ok := stat.Resources[string(name)]
@@ -117,7 +117,7 @@ func addUsed(stat *NodeStat, used corev1.ResourceList) {
 			continue
 		}
 		v := baseValue(name, q)
-		r.Used = &v
+		r.UsedNow = &v
 		stat.Resources[string(name)] = r
 	}
 }

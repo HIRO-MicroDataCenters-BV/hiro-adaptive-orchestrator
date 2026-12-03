@@ -30,10 +30,10 @@ import (
 
 // Each is text found in only one of the queries.
 const (
-	recentQuery    = " offset "
-	cpuPeakQuery   = "quantile_over_time"
-	memoryQuery    = "container_memory_working_set_bytes"
-	throttledQuery = "container_cpu_cfs_throttled_periods_total"
+	recentAverageQuery = " offset "
+	cpuPeakQuery       = "quantile_over_time"
+	memoryQuery        = "container_memory_working_set_bytes"
+	throttledQuery     = "container_cpu_cfs_throttled_periods_total"
 )
 
 // fakePrometheus answers a query containing a key of values with that value for web-1/app,
@@ -67,7 +67,7 @@ func fakePrometheus(t *testing.T, values map[string]string, delay, timeout time.
 
 func TestPrometheus_FillsEachValueFromItsOwnQuery(t *testing.T) {
 	all := map[string]string{
-		recentQuery: "0.007", cpuPeakQuery: "0.00412", memoryQuery: "13950976", throttledQuery: "0.25",
+		recentAverageQuery: "0.007", cpuPeakQuery: "0.00412", memoryQuery: "13950976", throttledQuery: "0.25",
 	}
 	tests := []struct {
 		name           string
@@ -77,15 +77,19 @@ func TestPrometheus_FillsEachValueFromItsOwnQuery(t *testing.T) {
 		wantErr        bool
 	}{
 		{"all four", all, 0, time.Second,
-			`{"Recent":{"cpu":"7m"},"Peak":{"cpu":"4m","memory":"13624Ki"},"CPUThrottled":0.25}`, false},
+			`{"UsedRecentAverage":{"cpu":"7m"},"UsedLongTermPeak":{"cpu":"4m","memory":"13624Ki"},` +
+				`"CPUThrottledLongTerm":0.25}`, false},
 		{"failed queries leave out only their values",
 			map[string]string{cpuPeakQuery: "0.00412", throttledQuery: "0.25"}, 0, time.Second,
-			`{"Recent":null,"Peak":{"cpu":"4m"},"CPUThrottled":0.25}`, true},
+			`{"UsedRecentAverage":null,"UsedLongTermPeak":{"cpu":"4m"},"CPUThrottledLongTerm":0.25}`, true},
 		{"a NaN answer stays unknown",
-			map[string]string{recentQuery: "0.007", cpuPeakQuery: "0.00412", memoryQuery: "13950976", throttledQuery: "NaN"},
-			0, time.Second, `{"Recent":{"cpu":"7m"},"Peak":{"cpu":"4m","memory":"13624Ki"},"CPUThrottled":null}`, false},
+			map[string]string{
+				recentAverageQuery: "0.007", cpuPeakQuery: "0.00412", memoryQuery: "13950976", throttledQuery: "NaN",
+			},
+			0, time.Second, `{"UsedRecentAverage":{"cpu":"7m"},"UsedLongTermPeak":{"cpu":"4m","memory":"13624Ki"},` +
+				`"CPUThrottledLongTerm":null}`, false},
 		{"too slow leaves everything unknown", all, 300 * time.Millisecond, 50 * time.Millisecond,
-			`{"Recent":null,"Peak":null,"CPUThrottled":null}`, true},
+			`{"UsedRecentAverage":null,"UsedLongTermPeak":null,"CPUThrottledLongTerm":null}`, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,7 +117,7 @@ func TestPrometheus_SelectsTheNamedPodsAndWindow(t *testing.T) {
 			t.Errorf("query %q doesn't select the named pods", q)
 		}
 		window := "[1h"
-		if strings.Contains(q, recentQuery) {
+		if strings.Contains(q, recentAverageQuery) {
 			window = "[10m"
 		}
 		if !strings.Contains(q, window) {

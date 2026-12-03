@@ -43,7 +43,7 @@ func node(name, zone string, cpuAlloc, cpuReq, memAlloc, memReq int64, appPods i
 // withUsed sets the node's live cpu and memory usage.
 func withUsed(n placement.NodeStat, cpuUsed, memUsed int64) placement.NodeStat {
 	cpu, mem := n.Resources["cpu"], n.Resources["memory"]
-	cpu.Used, mem.Used = &cpuUsed, &memUsed
+	cpu.UsedNow, mem.UsedNow = &cpuUsed, &memUsed
 	n.Resources["cpu"], n.Resources["memory"] = cpu, mem
 	return n
 }

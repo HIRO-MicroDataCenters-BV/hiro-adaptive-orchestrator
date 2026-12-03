@@ -335,8 +335,8 @@ func main() {
 	//                             (optional, default "EnergyAwareOrchestration")
 	//   PROMETHEUS_URL          — Prometheus for each container's usage over a window in
 	//                             rebalance requests (optional, empty leaves it off)
-	//   REBALANCE_USAGE_WINDOW  — span of that usage and of the OOM kills counted (optional, default "24h")
-	//   REBALANCE_RECENT_USAGE_WINDOW — span of each container's recent average cpu use (optional, default "10m")
+	//   REBALANCE_LONG_TERM_WINDOW — span of each …LongTerm value and of the OOM kills counted (optional, default "24h")
+	//   REBALANCE_RECENT_WINDOW    — span of each …RecentAverage value (optional, default "10m")
 	//   PROMETHEUS_TIMEOUT      — limit on all usage queries of one request (optional, default "3s")
 	// -------------------------------------------------------------------------
 	decisionAgentURL := os.Getenv("DECISION_AGENT_URL")
@@ -464,15 +464,15 @@ func main() {
 	}
 	liveUsage := datasource.MetricsServer{Client: metricsClient}
 
-	// usageHistory adds each container's usage over a window to rebalance requests, from Prometheus.
-	// An empty PROMETHEUS_URL leaves it off; the window also bounds which OOM kills count.
-	usageWindow := parseDurationEnv("REBALANCE_USAGE_WINDOW")
-	if usageWindow <= 0 {
-		usageWindow = placementserver.DefaultUsageWindow
+	// usageHistory adds each container's usage over time to rebalance requests, from Prometheus.
+	// An empty PROMETHEUS_URL leaves it off; the long-term window also bounds which OOM kills count.
+	longTermWindow := parseDurationEnv("REBALANCE_LONG_TERM_WINDOW")
+	if longTermWindow <= 0 {
+		longTermWindow = placementserver.DefaultLongTermWindow
 	}
-	recentUsageWindow := parseDurationEnv("REBALANCE_RECENT_USAGE_WINDOW")
-	if recentUsageWindow <= 0 {
-		recentUsageWindow = placementserver.DefaultRecentUsageWindow
+	recentWindow := parseDurationEnv("REBALANCE_RECENT_WINDOW")
+	if recentWindow <= 0 {
+		recentWindow = placementserver.DefaultRecentWindow
 	}
 	prometheusTimeout := parseDurationEnv("PROMETHEUS_TIMEOUT")
 	if prometheusTimeout <= 0 {
@@ -488,7 +488,7 @@ func main() {
 		}
 	}
 	setupLog.Info("Rebalance usage history configured",
-		"prometheusURL", prometheusURL, "window", usageWindow, "recentWindow", recentUsageWindow,
+		"prometheusURL", prometheusURL, "longTermWindow", longTermWindow, "recentWindow", recentWindow,
 		"timeout", prometheusTimeout)
 
 	contextBuilder := placementserver.NewDecisionContextBuilder(
@@ -497,8 +497,8 @@ func main() {
 		eaoSettings,
 		liveUsage,
 		usageHistory,
-		usageWindow,
-		recentUsageWindow,
+		longTermWindow,
+		recentWindow,
 	)
 
 	// Register the pod scheduler MutatingAdmissionWebhook.

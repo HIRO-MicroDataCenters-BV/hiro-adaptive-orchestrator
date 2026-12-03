@@ -117,8 +117,8 @@ var _ = BeforeSuite(func() {
 		placementserver.NewEAOSettings(schema.GroupVersionKind{}),
 		nil,
 		nil,
-		placementserver.DefaultUsageWindow,
-		placementserver.DefaultRecentUsageWindow,
+		placementserver.DefaultLongTermWindow,
+		placementserver.DefaultRecentWindow,
 	)
 	err = SetupPodWebhookWithManager(mgr, contextBuilder, DefaultSchedulerName)
 	Expect(err).NotTo(HaveOccurred())
