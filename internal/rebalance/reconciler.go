@@ -37,9 +37,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
-	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/metrics"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/observability/metrics"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/observability/tracing"
 	placementserver "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/placement-server"
-	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/tracing"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/utils"
 )
 

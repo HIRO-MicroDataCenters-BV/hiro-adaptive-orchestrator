@@ -23,7 +23,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/metrics"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/observability/metrics"
 )
 
 // The whole point of RebalanceTriggerErrorsTotal: a condition that could not

@@ -23,7 +23,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/audit"
-	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/tracing"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/observability/tracing"
 )
 
 // logInitialPlacementDecision records a successful initial-placement AI

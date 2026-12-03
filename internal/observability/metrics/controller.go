@@ -24,7 +24,7 @@ import (
 // ControllerProfileStatusTransitionsTotal counts a change to
 // OrchestrationProfileStatus.Status — generic reconcile success/error/
 // duration already exists for free via controller-runtime's own metrics
-// (see internal/metrics's doc comment); this is the domain-specific "what
+// (see internal/observability/metrics's doc comment); this is the domain-specific "what
 // did it actually settle on" that those don't express. Only fired when the
 // status value actually changes, same gating updateStatus already applies
 // to its own event emission — a counter incrementing on every reconcile

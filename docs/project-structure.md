@@ -41,6 +41,9 @@ internal/
     writer.go                          # StateWriter — sole writer of status.rebalancingStatus
     state.go                           # Decision lifecycle state machine transition table
     engine.go                          # manager.Runnable registration
+  observability/                       # What the operator publishes about itself (see docs/instrumentation.md)
+    metrics/                           # hiro_* Prometheus metrics, one file per subsystem
+    tracing/                           # OpenTelemetry traces, off unless OTEL_EXPORTER_OTLP_ENDPOINT is set
   webhook/v1/
     pod_webhook.go                     # PodCustomDefaulter — sets spec.schedulerName on governed pods
                                        # Soft-fail: profile lookup errors allow pod unchanged

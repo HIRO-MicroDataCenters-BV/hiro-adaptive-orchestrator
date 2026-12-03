@@ -233,7 +233,7 @@ export METRICS_SERVER_INSECURE_TLS=${METRICS_SERVER_INSECURE_TLS:-true}
 
 # ---------------------------------------------------------------------------
 # Prometheus Operator — lets Prometheus scrape this repo's own metrics
-# (internal/metrics). See deploy/scripts/install_prometheus_operator.sh.
+# (internal/observability/metrics). See deploy/scripts/install_prometheus_operator.sh.
 # ---------------------------------------------------------------------------
 
 export DEPLOY_PROMETHEUS_OPERATOR=${DEPLOY_PROMETHEUS_OPERATOR:-true}
@@ -634,7 +634,7 @@ install_prerequisites() {
     bash "$SCRIPT_DIR/install_prometheus_operator.sh" "$KUBECONFIG_PATH"
   else
     echo "  [prometheus-operator] Skipped (DEPLOY_PROMETHEUS_OPERATOR=false) —"
-    echo "                        internal/metrics won't be scraped by anything."
+    echo "                        internal/observability/metrics won't be scraped by anything."
   fi
 
   # ── Add future prerequisites here ───────────────────────────────────────
@@ -652,7 +652,7 @@ deploy_oprator_with_samples() {
 # ---------------------------------------------------------------------------
 # Phase 5 — Prometheus monitoring (opt-in: DEPLOY_PROMETHEUS_OPERATOR=true)
 #
-# config/prometheus/monitor.yaml (the ServiceMonitor for internal/metrics)
+# config/prometheus/monitor.yaml (the ServiceMonitor for internal/observability/metrics)
 # ships with this repo, kubebuilder-scaffolded, but is commented out of the
 # kustomize overlays by default. This phase enables it, re-applies the
 # overlay so it actually takes effect, and binds the metrics-reader
@@ -932,9 +932,9 @@ print_summary() {
   fi
   if [ "$DEPLOY_PROMETHEUS_OPERATOR" = "true" ]; then
     echo -e "\033[32m    Prometheus      : deployed  (release/$PROMETHEUS_OPERATOR_RELEASE, ns/$PROMETHEUS_OPERATOR_NAMESPACE)\033[0m"
-    echo -e "\033[32m      └─ scraping internal/metrics via config/prometheus ServiceMonitor\033[0m"
+    echo -e "\033[32m      └─ scraping internal/observability/metrics via config/prometheus ServiceMonitor\033[0m"
   else
-    echo -e "\033[33m    Prometheus      : not deployed  (internal/metrics won't be scraped)\033[0m"
+    echo -e "\033[33m    Prometheus      : not deployed  (internal/observability/metrics won't be scraped)\033[0m"
   fi
   if [ "$DEPLOY_SCHEDULER_PLUGIN" = "true" ]; then
     echo -e "\033[32m    Scheduler Plugin: deployed  (opt-in: schedulerName=${HIRO_SCHEDULER_NAME})\033[0m"
@@ -1075,7 +1075,7 @@ print_external_prometheus_guide() {
   echo ""
   print_banner "Using your own Prometheus?" 36
   echo ""
-  echo "  internal/metrics is exposed either way (:8443/metrics), but nothing is"
+  echo "  internal/observability/metrics is exposed either way (:8443/metrics), but nothing is"
   echo "  scraping it right now (DEPLOY_PROMETHEUS_OPERATOR=false). To point an"
   echo "  existing Prometheus in this cluster at it:"
   echo ""

@@ -41,10 +41,10 @@ the other.**
 | Process | `cmd/main.go` | inside **kube-scheduler** |
 | Endpoint | `:8443/metrics` | `:10259/metrics` |
 | Registry | controller-runtime `metrics.Registry` | `component-base/metrics/legacyregistry` |
-| Defined in | [internal/metrics/](../internal/metrics/) | [scheduler-plugin/metrics.go](../scheduler-plugin/metrics.go) |
+| Defined in | [internal/observability/metrics/](../internal/observability/metrics/) | [scheduler-plugin/metrics.go](../scheduler-plugin/metrics.go) |
 | Prefix | `hiro_<subsystem>_*` | `hiro_scheduler_plugin_*` |
 
-The plugin **cannot** reuse `internal/metrics`. That package registers into controller-runtime's
+The plugin **cannot** reuse `internal/observability/metrics`. That package registers into controller-runtime's
 registry in `init()`, and nothing serves that registry inside the kube-scheduler process.
 `legacyregistry` is the one kube-scheduler already serves. Registering in the wrong one is a
 silent failure: the code compiles, the counters increment, and nothing is ever exposed.
@@ -59,7 +59,7 @@ separately.
 
 ### Operator (`:8443`)
 
-Defined in [internal/metrics/](../internal/metrics/), one file per subsystem.
+Defined in [internal/observability/metrics/](../internal/observability/metrics/), one file per subsystem.
 
 **Rebalance engine** — `rebalance.go`
 

@@ -22,7 +22,7 @@ import (
 )
 
 // Registered against legacyregistry — the registry kube-scheduler already
-// serves on :10259/metrics. The operator's internal/metrics package can't be
+// serves on :10259/metrics. The operator's internal/observability/metrics package can't be
 // reused: it registers into controller-runtime's registry, which nothing
 // serves in this process. Namespace+Subsystem reproduce its hiro_<subsystem>_*
 // naming. No label carries a pod, node, or profile name.

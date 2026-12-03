@@ -17,7 +17,7 @@ limitations under the License.
 // Package tracing sets up OpenTelemetry tracing for the operator, letting one
 // trace span the scheduler, the PlacementServer, and the AI agent.
 //
-// Like internal/metrics this is a leaf dependency — it must never import a
+// Like internal/observability/metrics this is a leaf dependency — it must never import a
 // package that imports it back. The scheduler-plugin module has its own copy
 // rather than importing this one, since it must not pull in controller-runtime.
 package tracing

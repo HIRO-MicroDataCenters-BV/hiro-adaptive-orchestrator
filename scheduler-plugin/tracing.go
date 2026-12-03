@@ -32,7 +32,7 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// Separate from the operator's internal/tracing: this module must not pull in
+// Separate from the operator's internal/observability/tracing: this module must not pull in
 // controller-runtime. Env var names are the OpenTelemetry spec's, not ours —
 // the SDK reads the endpoint itself; we only read it to decide on/off.
 const (
