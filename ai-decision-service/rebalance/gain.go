@@ -25,7 +25,8 @@ func (a Assessment) MoveGain(podName string, scorerCfg scorer.Config) (target st
 	for i, n := range a.req.NodeStats {
 		_, known := scorer.Utilization(n, podRequests, resources)
 		if n.Name == pod.NodeName {
-			n = withoutPod(n, podRequests, podUsed(pod))
+			usedNow, usedRecentAverage := podUsed(pod)
+			n = withoutPod(n, podRequests, usedNow, usedRecentAverage)
 			n.Candidate = true // scored as the baseline
 			ownKnown = known
 		} else if !known {
@@ -81,18 +82,24 @@ func podSize(pod placement.PodPlacement) (*corev1.Pod, bool) {
 	return size, len(size.Spec.Containers) > 0
 }
 
-// podUsed is the pod's live use in the scorer's units (CPU in millicores); an unknown use counts as 0.
-func podUsed(pod placement.PodPlacement) map[string]int64 {
-	used := map[string]int64{}
+// podUsed is the pod's use now and its recent average, per resource over all its containers, in NodeResource's
+// units; an unknown use counts as 0.
+func podUsed(pod placement.PodPlacement) (now, recentAverage map[string]int64) {
+	now, recentAverage = map[string]int64{}, map[string]int64{}
 	for _, c := range pod.Containers {
-		used[corev1.ResourceCPU.String()] += c.UsedNow.Cpu().MilliValue()
-		used[corev1.ResourceMemory.String()] += c.UsedNow.Memory().Value()
+		for name, q := range c.UsedNow {
+			now[name.String()] += placement.BaseValue(name, q)
+		}
+		for name, q := range c.UsedRecentAverage {
+			recentAverage[name.String()] += placement.BaseValue(name, q)
+		}
 	}
-	return used
+	return now, recentAverage
 }
 
 // withoutPod is node n with the pod's requests and use taken off it, and one app pod fewer; n itself is unchanged.
-func withoutPod(n placement.NodeStat, requests, used map[string]int64) placement.NodeStat {
+// The scorer takes the higher of requested and used, so the pod must leave each of them.
+func withoutPod(n placement.NodeStat, requests, usedNow, usedRecentAverage map[string]int64) placement.NodeStat {
 	resources := make(map[string]placement.NodeResource, len(n.Resources))
 	for name, r := range n.Resources {
 		if r.Requested != nil {
@@ -100,8 +107,12 @@ func withoutPod(n placement.NodeStat, requests, used map[string]int64) placement
 			r.Requested = &left
 		}
 		if r.UsedNow != nil {
-			left := *r.UsedNow - used[name] // the scorer takes the higher of requested and used, so the pod must leave both
+			left := *r.UsedNow - usedNow[name]
 			r.UsedNow = &left
+		}
+		if r.UsedRecentAverage != nil {
+			left := *r.UsedRecentAverage - usedRecentAverage[name]
+			r.UsedRecentAverage = &left
 		}
 		resources[name] = r
 	}

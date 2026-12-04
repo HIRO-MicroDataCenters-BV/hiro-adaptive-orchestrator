@@ -48,6 +48,14 @@ func withUsed(n placement.NodeStat, cpuUsed, memUsed int64) placement.NodeStat {
 	return n
 }
 
+// withRecentAverage sets the node's recent average cpu usage.
+func withRecentAverage(n placement.NodeStat, cpuAverage int64) placement.NodeStat {
+	cpu := n.Resources["cpu"]
+	cpu.UsedRecentAverage = &cpuAverage
+	n.Resources["cpu"] = cpu
+	return n
+}
+
 func TestFormulas(t *testing.T) {
 	// Test cases for the formula function can be added here.
 	cfg := DefaultConfig()
@@ -108,6 +116,8 @@ func TestUtilization(t *testing.T) {
 			node: withUsed(node("b", "", 1000, 400, 1000, 100, 0, true), 50, 300), wantCPU: 0.5},
 		{name: "used unknown falls back to requested",
 			node: node("c", "", 1000, 400, 1000, 100, 0, true), wantCPU: 0.5},
+		{name: "a recent average counts instead of a spike now",
+			node: withRecentAverage(withUsed(node("d", "", 1000, 100, 1000, 100, 0, true), 900, 100), 200), wantCPU: 0.3},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -61,7 +61,8 @@ func Average(util map[string]float64) float64 {
 	return sum / float64(len(util))
 }
 
-// Utilization is (requested + pod) / allocatable per resource; ok is false when any of it is unknown.
+// Utilization is (the higher of requested and used + pod) / allocatable per resource; ok is false when any of it
+// is unknown. Used is the recent average when the request has one, so a short spike doesn't count, else used now.
 func Utilization(node placement.NodeStat,
 	pod map[string]int64,
 	resources []string) (util map[string]float64, ok bool) {
@@ -71,9 +72,13 @@ func Utilization(node placement.NodeStat,
 		if !found || nr.Requested == nil || nr.Allocatable <= 0 {
 			return nil, false
 		}
+		used := nr.UsedNow
+		if nr.UsedRecentAverage != nil {
+			used = nr.UsedRecentAverage
+		}
 		base := *nr.Requested
-		if nr.UsedNow != nil {
-			base = max(base, *nr.UsedNow) // a node busy by usage must not look empty
+		if used != nil {
+			base = max(base, *used) // a node busy by usage must not look empty
 		}
 		util[r] = float64(base+pod[r]) / float64(nr.Allocatable)
 	}

@@ -27,6 +27,11 @@ func TestMoveGain(t *testing.T) {
 	cpu, used := burstingAlone.Resources["cpu"], int64(800)
 	cpu.UsedNow = &used
 	burstingAlone.Resources["cpu"] = cpu
+	// spikingNow is n1 at 90% CPU right now, but 10% on average over the recent window.
+	spikingNow := sized("n1", 10)
+	cpu, now, average := spikingNow.Resources["cpu"], int64(900), int64(100)
+	cpu.UsedNow, cpu.UsedRecentAverage = &now, &average
+	spikingNow.Resources["cpu"] = cpu
 
 	ownBusy, ownCalm := sized("n1", 70), sized("n1", 30)
 	otherCalm, otherHalf, otherBusy := sized("n2", 20), sized("n2", 40), sized("n2", 70)
@@ -43,6 +48,7 @@ func TestMoveGain(t *testing.T) {
 		{"own node busier: moving gains", ownBusy, otherCalm, nil, true, "n2", true},
 		{"already on the best node: no gain", ownCalm, otherBusy, nil, true, "n2", false},
 		{"the pod's own use comes off its node", burstingAlone, otherHalf, burst, true, "n2", false},
+		{"a spike now on its node, calm on average: no gain", spikingNow, otherHalf, nil, true, "n2", false},
 		{"the only other node is down", ownBusy, otherDown, nil, false, "", false},
 		{"the only other node's usage is unknown", ownBusy, otherUnknown, nil, false, "", false},
 	}

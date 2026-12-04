@@ -249,7 +249,7 @@ Helpers in `scorer/`, so the adapter sees the same numbers as the scorer:
 | Helper | Gives |
 |---|---|
 | `scorer.Strategy`, `scorer.PodRequests`, `scorer.ScoredResources` | The strategy, the pod's requests, and the resources that matter |
-| `scorer.Utilization(node, pod, resources)` | Each resource's share with the pod placed, counting live usage |
+| `scorer.Utilization(node, pod, resources)` | Each resource's share with the pod placed, counting the recent average usage when present, otherwise live usage |
 | `scorer.MaxUtil`, `scorer.Average`, `scorer.CountAppPodsPerZone` | The busiest share, the average share, and this app's pods per zone |
 
 ### 4.2 Rebalance: `DecideRebalance(ctx, req, assessment)`

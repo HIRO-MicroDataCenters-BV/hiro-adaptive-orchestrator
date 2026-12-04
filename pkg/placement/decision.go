@@ -18,6 +18,7 @@ package placement
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
@@ -213,6 +214,14 @@ type NodeResource struct {
 
 	// UsedRecentAverage is the node's pods' average use over RecentWindow (rebalance only); left out when unknown.
 	UsedRecentAverage *int64 `json:"usedRecentAverage,omitempty"`
+}
+
+// BaseValue is a quantity in NodeResource's units: CPU in millicores, every other resource in base units.
+func BaseValue(name corev1.ResourceName, q resource.Quantity) int64 {
+	if name == corev1.ResourceCPU {
+		return q.MilliValue()
+	}
+	return q.Value()
 }
 
 // NodePlatform is the node's OS and runtime stack.

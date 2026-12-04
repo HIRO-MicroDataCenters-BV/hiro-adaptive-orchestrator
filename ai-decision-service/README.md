@@ -18,7 +18,7 @@ It is a separate Go module (own `go.mod`), like `scheduler-plugin/`. It imports 
 
 ### Placement scorer (`scorer/`)
 
-Utilisation is worked out per resource **after** placing the pod: `(max(requested, usedNow) + pod request) / allocatable`. Live usage (`usedNow`) counts when it is above the requests, so a busy node doesn't look empty; when it's unknown, requests alone are used.
+Utilisation is worked out per resource **after** placing the pod: `(max(requested, used) + pod request) / allocatable`. Used is the node's `usedRecentAverage` when the request has it (rebalance with Prometheus), so a short spike doesn't count, otherwise `usedNow`. It counts when it is above the requests, so a busy node doesn't look empty; when it's unknown, requests alone are used.
 
 | Strategy | Prefers | Score |
 |----------|---------|-------|

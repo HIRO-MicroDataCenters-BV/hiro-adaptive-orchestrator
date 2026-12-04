@@ -23,7 +23,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -32,6 +31,7 @@ import (
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/internal/utils"
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
 )
 
 // PodNodeNameIndex indexes Pods by spec.nodeName so per-node usage is a cache
@@ -143,7 +143,7 @@ func addUsed(stat *NodeStat, usage corev1.ResourceList, set func(r *NodeResource
 		if !ok {
 			continue
 		}
-		set(&r, baseValue(name, q))
+		set(&r, placement.BaseValue(name, q))
 		stat.Resources[string(name)] = r
 	}
 }
@@ -221,7 +221,7 @@ func describeNode(node *corev1.Node, now metav1.Time) NodeStat {
 		stat.Conditions[string(c.Type)] = string(c.Status)
 	}
 	for name, q := range node.Status.Allocatable {
-		stat.Resources[string(name)] = NodeResource{Allocatable: baseValue(name, q)}
+		stat.Resources[string(name)] = NodeResource{Allocatable: placement.BaseValue(name, q)}
 	}
 	return stat
 }
@@ -237,7 +237,7 @@ func addUsage(stat *NodeStat, pods []corev1.Pod, appUIDs map[types.UID]bool) {
 		}
 		requested[corev1.ResourcePods]++
 		for name, q := range podRequests(pod) {
-			requested[name] += baseValue(name, q)
+			requested[name] += placement.BaseValue(name, q)
 		}
 		if appUIDs[pod.UID] {
 			appPods++
@@ -251,14 +251,6 @@ func addUsage(stat *NodeStat, pods []corev1.Pod, appUIDs map[types.UID]bool) {
 	if appUIDs != nil {
 		stat.AppPods = &appPods
 	}
-}
-
-// baseValue is CPU in millicores and every other resource in base units.
-func baseValue(name corev1.ResourceName, q resource.Quantity) int64 {
-	if name == corev1.ResourceCPU {
-		return q.MilliValue()
-	}
-	return q.Value()
 }
 
 // podRequests is the pod's effective request, as the scheduler counts it:
