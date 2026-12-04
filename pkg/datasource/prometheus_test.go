@@ -26,6 +26,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // Each is text found in only one of the queries.
@@ -102,6 +104,35 @@ func TestPrometheus_FillsEachValueFromItsOwnQuery(t *testing.T) {
 				t.Errorf("got  %s\nwant %s", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPrometheus_NodesUsedRecentAverage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"status":"success","data":{"resultType":"vector","result":[`+
+			`{"metric":{"namespace":"shop","pod":"web-1","container":"app"},"value":[0,"0.1"]},`+
+			`{"metric":{"namespace":"shop","pod":"web-1","container":"sidecar"},"value":[0,"0.02"]},`+
+			`{"metric":{"namespace":"shop","pod":"web-2","container":"app"},"value":[0,"0.3"]},`+
+			`{"metric":{"namespace":"other","pod":"web-1","container":"app"},"value":[0,"5"]}]}}`)
+	}))
+	t.Cleanup(srv.Close)
+	p, err := NewPrometheus(srv.URL, time.Second)
+	if err != nil {
+		t.Fatalf("NewPrometheus: %v", err)
+	}
+
+	got, err := p.NodesUsedRecentAverage(context.Background(), map[string][]types.NamespacedName{
+		"node-a": {{Namespace: "shop", Name: "web-1"}},
+		"node-b": {{Namespace: "shop", Name: "web-2"}},
+		"node-c": {{Namespace: "shop", Name: "web-3"}}, // no data
+	}, 10*time.Minute)
+	if err != nil {
+		t.Fatalf("NodesUsedRecentAverage: %v", err)
+	}
+	// other/web-1 shares a name with a pod on node-a but isn't given, so it isn't counted.
+	a, b := got["node-a"], got["node-b"]
+	if a.Cpu().String() != "120m" || b.Cpu().String() != "300m" || len(got) != 2 {
+		t.Errorf("got %v, want node-a 120m (both containers), node-b 300m, node-c missing", got)
 	}
 }
 

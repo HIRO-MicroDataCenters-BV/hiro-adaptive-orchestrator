@@ -232,7 +232,7 @@ It gets a `placement.DecisionRequest`:
 |---|---|
 | `pod` | The pod to place, with its containers' requests |
 | `aoProfile.strategy`, `aoProfile.awareness` | `Balanced` (default), `Packed` or `Spread`; which resources matter |
-| `nodeStats[]` | One entry per node. Score only the `candidate: true` ones. Each has `resources` (`allocatable`, `requested`, `usedNow`; CPU in millicores, memory in bytes), `appPods`, `labels` (with the zone), `taints`, `conditions` and `imagesPresent`. A null value means unknown, never zero. |
+| `nodeStats[]` | One entry per node. Score only the `candidate: true` ones. Each has `resources` (`allocatable`, `requested`, `usedNow`, and in rebalance requests with Prometheus `usedRecentAverage` of the node's pods over `recentWindow`; CPU in millicores, memory in bytes), `appPods`, `labels` (with the zone), `taints`, `conditions` and `imagesPresent`. A null value means unknown, never zero. |
 
 **Only nodes the pod can go to are candidates.** The service has already hidden the nodes it doesn't fit on, or that would go over the Packed limit, and scores them 0 itself. If no node is left, it doesn't ask the model at all.
 

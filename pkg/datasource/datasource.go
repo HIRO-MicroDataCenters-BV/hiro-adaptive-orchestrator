@@ -26,6 +26,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // LiveUsage reads what is used now. A resource the tool doesn't measure is left out.
@@ -44,6 +45,10 @@ type UsageHistory interface {
 	// is left out and named in the error, so the rest is still usable.
 	ContainersHistory(ctx context.Context, namespace string, pods []string,
 		longTermWindow, recentWindow time.Duration) (map[string]map[string]ContainerHistory, error)
+	// NodesUsedRecentAverage is each node's average use over recentWindow, by node name: its given pods added up.
+	// A pod that didn't run the whole window is left out; a node with none is missing.
+	NodesUsedRecentAverage(ctx context.Context, podsByNode map[string][]types.NamespacedName,
+		recentWindow time.Duration) (map[string]corev1.ResourceList, error)
 }
 
 // ContainerHistory is one container's usage over time; what is unknown is left out.

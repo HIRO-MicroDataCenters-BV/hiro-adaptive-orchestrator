@@ -210,6 +210,9 @@ type NodeResource struct {
 
 	// UsedNow is live usage, over the last seconds; null when unknown.
 	UsedNow *int64 `json:"usedNow"`
+
+	// UsedRecentAverage is the node's pods' average use over RecentWindow (rebalance only); left out when unknown.
+	UsedRecentAverage *int64 `json:"usedRecentAverage,omitempty"`
 }
 
 // NodePlatform is the node's OS and runtime stack.

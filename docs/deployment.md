@@ -314,7 +314,7 @@ Every parameter can be set as an environment variable before calling any deploy 
 | `REBALANCE_HISTORY_MESSAGE_MAX` | `200` | Max characters of a history entry's message |
 | `PROMETHEUS_URL` | *(empty)* | Prometheus that gives each container's `usedRecentAverage`, `usedLongTermPeak` and `cpuThrottledLongTerm` in rebalance requests. Empty leaves it off; any Prometheus that scrapes the kubelet's cAdvisor works |
 | `REBALANCE_LONG_TERM_WINDOW` | `24h` | Span of every `…LongTerm` value: `usedLongTermPeak`, `cpuThrottledLongTerm` and `oomKilledLongTerm` (Go duration) |
-| `REBALANCE_RECENT_WINDOW` | `10m` | Span of every `…RecentAverage` value, so a model can tell lasting use from a short spike (Go duration). Keep it at least 4 scrape intervals long; a container younger than this has no `usedRecentAverage` |
+| `REBALANCE_RECENT_WINDOW` | `10m` | Span of every `…RecentAverage` value, for containers and nodes, so a model can tell lasting use from a short spike (Go duration). Keep it at least 4 scrape intervals long; a container younger than this has no `usedRecentAverage` and doesn't count in its node's |
 | `PROMETHEUS_TIMEOUT` | `3s` | Limit on all usage queries of one request; Prometheus slow or down leaves the usage empty, never blocks the request |
 | `REBALANCE_DETECTION_INTERVAL` | `30s` | Periodic detection tick (Go duration) |
 | `REBALANCE_MIN_PENDING_POD_AGE` | `10s` | How long a pod the energy gate held must exist before it's retried (Go duration) |

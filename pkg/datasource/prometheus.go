@@ -30,6 +30,7 @@ import (
 	"github.com/prometheus/common/model"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // DefaultPrometheusTimeout limits all queries of one request.
@@ -59,11 +60,7 @@ func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pod
 	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
 
-	names := make([]string, len(pods))
-	for i := range pods {
-		names[i] = regexp.QuoteMeta(pods[i])
-	}
-	sel := fmt.Sprintf(`namespace=%q,pod=~%q,container!="",container!="POD"`, namespace, strings.Join(names, "|"))
+	sel := fmt.Sprintf(`namespace=%q,pod=~%q,container!="",container!="POD"`, namespace, podsPattern(pods))
 	longTerm := model.Duration(longTermWindow).String()
 
 	history := map[string]map[string]ContainerHistory{}
@@ -92,20 +89,13 @@ func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pod
 		}
 	}
 
-	cpu := func(cores float64) resource.Quantity {
-		return *resource.NewMilliQuantity(int64(math.Round(cores*1000)), resource.DecimalSI)
-	}
-	query("cpu recent average", fmt.Sprintf(
-		// Only a container running both at the window's start and now: rate reads a younger one too low.
-		`max by (pod, container) (rate(container_cpu_usage_seconds_total{%[1]s}[%[2]s])`+
-			` and container_cpu_usage_seconds_total{%[1]s} offset %[2]s and container_cpu_usage_seconds_total{%[1]s})`,
-		sel, model.Duration(recentWindow)), func(h *ContainerHistory, cores float64) {
-		h.UsedRecentAverage = corev1.ResourceList{corev1.ResourceCPU: cpu(cores)}
+	query("cpu recent average", recentAverageCPUQuery(sel, recentWindow), func(h *ContainerHistory, cores float64) {
+		h.UsedRecentAverage = corev1.ResourceList{corev1.ResourceCPU: cpuQuantity(cores)}
 	})
 	query("cpu peak", fmt.Sprintf(
 		`max by (pod, container) (quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{%s}[5m])[%s:1m]))`,
 		sel, longTerm), func(h *ContainerHistory, cores float64) {
-		h.UsedLongTermPeak[corev1.ResourceCPU] = cpu(cores)
+		h.UsedLongTermPeak[corev1.ResourceCPU] = cpuQuantity(cores)
 	})
 	query("memory peak", fmt.Sprintf(
 		`max by (pod, container) (max_over_time(container_memory_working_set_bytes{%s}[%s]))`,
@@ -120,4 +110,64 @@ func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pod
 		h.CPUThrottledLongTerm = &share
 	})
 	return history, errors.Join(errs...)
+}
+
+// NodesUsedRecentAverage adds up the recent average of each node's pods, with the same query as ContainersHistory.
+func (p Prometheus) NodesUsedRecentAverage(ctx context.Context, podsByNode map[string][]types.NamespacedName,
+	recentWindow time.Duration) (map[string]corev1.ResourceList, error) {
+	nodeOf := map[types.NamespacedName]string{}
+	var names []string
+	for node, pods := range podsByNode {
+		for _, pod := range pods {
+			nodeOf[pod] = node
+			names = append(names, pod.Name)
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
+	defer cancel()
+
+	sel := fmt.Sprintf(`pod=~%q,container!="",container!="POD"`, podsPattern(names))
+	v, _, err := p.API.Query(ctx, recentAverageCPUQuery(sel, recentWindow), time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("cpu recent average query: %w", err)
+	}
+	vec, _ := v.(model.Vector)
+	cores := map[string]float64{}
+	for _, sample := range vec {
+		// The pattern matches names only, so a same-named pod in another namespace is dropped here.
+		pod := types.NamespacedName{Namespace: string(sample.Metric["namespace"]), Name: string(sample.Metric["pod"])}
+		if node, given := nodeOf[pod]; given && !math.IsNaN(float64(sample.Value)) {
+			cores[node] += float64(sample.Value)
+		}
+	}
+	averages := make(map[string]corev1.ResourceList, len(cores))
+	for node, c := range cores {
+		averages[node] = corev1.ResourceList{corev1.ResourceCPU: cpuQuantity(c)}
+	}
+	return averages, nil
+}
+
+// podsPattern matches exactly the named pods; quoting keeps a dot in a name from matching any character.
+func podsPattern(names []string) string {
+	quoted := make([]string, len(names))
+	for i := range names {
+		quoted[i] = regexp.QuoteMeta(names[i])
+	}
+	return strings.Join(quoted, "|")
+}
+
+// recentAverageCPUQuery is each container's average cpu over window, in cores, for a container running both at
+// the window's start and now: rate reads a younger one too low.
+func recentAverageCPUQuery(sel string, window time.Duration) string {
+	return fmt.Sprintf(`max by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{%[1]s}[%[2]s])`+
+		` and container_cpu_usage_seconds_total{%[1]s} offset %[2]s and container_cpu_usage_seconds_total{%[1]s})`,
+		sel, model.Duration(window))
+}
+
+// cpuQuantity turns cores into a millicore quantity.
+func cpuQuantity(cores float64) resource.Quantity {
+	return *resource.NewMilliQuantity(int64(math.Round(cores*1000)), resource.DecimalSI)
 }

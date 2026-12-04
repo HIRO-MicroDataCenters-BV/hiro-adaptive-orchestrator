@@ -89,7 +89,7 @@ func (b *DecisionContextBuilder) buildNodeStats(
 		} else {
 			addUsage(&stat, podList.Items, appUIDs)
 		}
-		addUsed(&stat, nodeUsed[node.Name])
+		addUsed(&stat, nodeUsed[node.Name], func(r *NodeResource, v int64) { r.UsedNow = &v })
 		stats = append(stats, stat)
 	}
 	return stats
@@ -109,15 +109,41 @@ func (b *DecisionContextBuilder) nodeUsed(ctx context.Context) map[string]corev1
 	return used
 }
 
-// addUsed fills UsedNow for each resource the node reports and the live usage covers.
-func addUsed(stat *NodeStat, used corev1.ResourceList) {
-	for name, q := range used {
+// addUsedRecentAverage fills each node's UsedRecentAverage from its pods' history; what is unavailable is left out.
+func (b *DecisionContextBuilder) addUsedRecentAverage(ctx context.Context, stats []NodeStat) {
+	if b.usageHistory == nil {
+		return
+	}
+	logger := logf.FromContext(ctx)
+	podsByNode := map[string][]types.NamespacedName{}
+	for _, stat := range stats {
+		pods := &corev1.PodList{}
+		if err := b.client.List(ctx, pods, client.MatchingFields{PodNodeNameIndex: stat.Name}); err != nil {
+			logger.V(1).Info("builder: pods on node unavailable, recent average left out", "node", stat.Name, "err", err)
+			continue
+		}
+		for i := range pods.Items {
+			podsByNode[stat.Name] = append(podsByNode[stat.Name], client.ObjectKeyFromObject(&pods.Items[i]))
+		}
+	}
+	averages, err := b.usageHistory.NodesUsedRecentAverage(ctx, podsByNode, b.recentWindow)
+	if err != nil {
+		logger.V(1).Info("builder: node recent average unavailable, left out", "err", err)
+		return
+	}
+	for i := range stats {
+		addUsed(&stats[i], averages[stats[i].Name], func(r *NodeResource, v int64) { r.UsedRecentAverage = &v })
+	}
+}
+
+// addUsed fills one usage value, through set, for each resource the node reports and usage covers.
+func addUsed(stat *NodeStat, usage corev1.ResourceList, set func(r *NodeResource, v int64)) {
+	for name, q := range usage {
 		r, ok := stat.Resources[string(name)]
 		if !ok {
 			continue
 		}
-		v := baseValue(name, q)
-		r.UsedNow = &v
+		set(&r, baseValue(name, q))
 		stat.Resources[string(name)] = r
 	}
 }

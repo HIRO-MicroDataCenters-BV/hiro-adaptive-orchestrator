@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -292,8 +293,9 @@ func TestBuildRebalanceContext_LiveUsageFromMetricsServer(t *testing.T) {
 	if c.Requests.Cpu().String() != "500m" || c.Requests.Memory().String() != "256Mi" {
 		t.Errorf("container requests = %v, want 500m and 256Mi", c.Requests)
 	}
-	if w := req.RebalanceContext.RecentWindow; w != nil {
-		t.Errorf("recentWindow = %v, want none without a usage history", w)
+	if w := req.RebalanceContext.RecentWindow; w != nil || a["cpu"].UsedRecentAverage != nil {
+		t.Errorf("recentWindow = %v, node-a usedRecentAverage = %v, want neither without a usage history",
+			w, a["cpu"].UsedRecentAverage)
 	}
 }
 
@@ -349,6 +351,13 @@ func TestBuildCurrentPlacements_AddsHistoryAndRecentOOMKills(t *testing.T) {
 type partialHistory struct {
 	pods                         []string
 	longTermWindow, recentWindow time.Duration
+	podsByNode                   map[string][]types.NamespacedName
+}
+
+func (h *partialHistory) NodesUsedRecentAverage(_ context.Context, podsByNode map[string][]types.NamespacedName,
+	_ time.Duration) (map[string]corev1.ResourceList, error) {
+	h.podsByNode = podsByNode
+	return map[string]corev1.ResourceList{"node-a": {corev1.ResourceCPU: resource.MustParse("250m")}}, nil
 }
 
 func (h *partialHistory) ContainersHistory(_ context.Context, _ string, pods []string,
@@ -362,7 +371,7 @@ func (h *partialHistory) ContainersHistory(_ context.Context, _ string, pods []s
 
 func TestBuildRebalanceContext_KeepsPartialHistory(t *testing.T) {
 	pod := withRequests(testAppPod("app-a-1", "node-a", corev1.PodRunning), "uid-1", "100m", "64Mi")
-	b := newTestBuilder(t, testAppDeployment(), testNode("node-a", true), pod)
+	b := newTestBuilder(t, testAppDeployment(), sizedNode("node-a", nil), pod)
 	history := &partialHistory{}
 	b.usageHistory = history
 
@@ -382,6 +391,14 @@ func TestBuildRebalanceContext_KeepsPartialHistory(t *testing.T) {
 	c := req.RebalanceContext.CurrentPlacements[0].Containers[0]
 	if len(c.UsedLongTermPeak) != 1 || c.UsedLongTermPeak.Cpu().String() != "90m" || c.UsedRecentAverage.Cpu().String() != "40m" {
 		t.Errorf("container peak = %v recent = %v, want only the cpu ones, 90m and 40m", c.UsedLongTermPeak, c.UsedRecentAverage)
+	}
+	if want := []types.NamespacedName{{Namespace: "default", Name: "app-a-1"}}; !slices.Equal(history.podsByNode["node-a"], want) {
+		t.Errorf("node-a pods asked for = %v, want %v", history.podsByNode["node-a"], want)
+	}
+	node := req.NodeStats[0].Resources
+	if avg := node["cpu"].UsedRecentAverage; avg == nil || *avg != 250 ||
+		node["memory"].UsedRecentAverage != nil || node[testGPU].UsedRecentAverage != nil {
+		t.Errorf("node-a usedRecentAverage = cpu %v, want 250, and none for memory or GPU (not averaged)", avg)
 	}
 }
 

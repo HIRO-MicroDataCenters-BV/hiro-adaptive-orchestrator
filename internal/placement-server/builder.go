@@ -403,6 +403,7 @@ func (b *DecisionContextBuilder) BuildRebalanceContext(
 
 	nodeStats := b.buildNodeStats(ctx, nodes, profile.Spec.ApplicationRef, nil, true)
 	nodeStats = append(nodeStats, b.nonCandidateNodeStats(ctx, pods, nodes, profile.Spec.ApplicationRef)...)
+	b.addUsedRecentAverage(ctx, nodeStats)
 
 	ns := profile.Spec.ApplicationRef.Namespace
 	req := &DecisionRequest{
