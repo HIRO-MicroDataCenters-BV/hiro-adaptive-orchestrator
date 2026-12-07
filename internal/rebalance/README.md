@@ -744,8 +744,8 @@ workload can have any number of containers, so `RebalanceDecisionResponse.Contai
 the exact one, matched by name (not position) in `resourceEnactor`
 ([`resource_enactor.go`](resource_enactor.go)). The AI sees each pod's container names,
 `requests` and `limits`; when metrics-server is running, `usedNow`; with `PROMETHEUS_URL` set,
-`usedRecentAverage` (over `recentWindow`), `usedLongTermPeak` and `cpuThrottledLongTerm` (over
-`longTermWindow`); and
+`usedRecentAverage` (over `recentWindow`), `usedLongTermPeak`, `cpuThrottledLongTermShare` and
+`cpuThrottledLongTermSeconds` (over `longTermWindow`); and
 `oomKilledLongTerm` (`RebalanceContext.CurrentPlacements[].Containers`, built by
 `buildContainerInfo` in `internal/placement-server/builder.go`) specifically so it can name one
 back and reason about its current values instead of proposing a change blind.

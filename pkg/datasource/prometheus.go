@@ -102,12 +102,17 @@ func (p Prometheus) ContainersHistory(ctx context.Context, namespace string, pod
 		sel, longTerm), func(h *ContainerHistory, bytes float64) {
 		h.UsedLongTermPeak[corev1.ResourceMemory] = *resource.NewQuantity(int64(bytes), resource.BinarySI)
 	})
-	query("cpu throttled", fmt.Sprintf(
+	query("cpu throttled share", fmt.Sprintf(
 		`sum by (pod, container) (increase(container_cpu_cfs_throttled_periods_total{%[1]s}[%[2]s]))`+
 			// At least 1 period: a container idle all window ran no periods, so it was never throttled (0, not 0/0).
 			` / clamp_min(sum by (pod, container) (increase(container_cpu_cfs_periods_total{%[1]s}[%[2]s])), 1)`,
 		sel, longTerm), func(h *ContainerHistory, share float64) {
-		h.CPUThrottledLongTerm = &share
+		h.CPUThrottledLongTermShare = &share
+	})
+	query("cpu throttled seconds", fmt.Sprintf(
+		`sum by (pod, container) (increase(container_cpu_cfs_throttled_seconds_total{%s}[%s]))`,
+		sel, longTerm), func(h *ContainerHistory, seconds float64) {
+		h.CPUThrottledLongTermSeconds = &seconds
 	})
 	return history, errors.Join(errs...)
 }

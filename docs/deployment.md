@@ -312,8 +312,8 @@ Every parameter can be set as an environment variable before calling any deploy 
 | `REBALANCE_HISTORY_WINDOW` | `1h` | How long rebalance history is kept in profile status (Go duration) |
 | `REBALANCE_HISTORY_MAX_ENTRIES` | `20` | Max history entries kept per profile |
 | `REBALANCE_HISTORY_MESSAGE_MAX` | `200` | Max characters of a history entry's message |
-| `PROMETHEUS_URL` | *(empty)* | Prometheus that gives each container's `usedRecentAverage`, `usedLongTermPeak` and `cpuThrottledLongTerm` in rebalance requests. Empty leaves it off; any Prometheus that scrapes the kubelet's cAdvisor works |
-| `REBALANCE_LONG_TERM_WINDOW` | `24h` | Span of every `…LongTerm` value: `usedLongTermPeak`, `cpuThrottledLongTerm` and `oomKilledLongTerm` (Go duration) |
+| `PROMETHEUS_URL` | *(empty)* | Prometheus that gives each container's `usedRecentAverage`, `usedLongTermPeak`, `cpuThrottledLongTermShare` and `cpuThrottledLongTermSeconds` in rebalance requests. Empty leaves it off; any Prometheus that scrapes the kubelet's cAdvisor works |
+| `REBALANCE_LONG_TERM_WINDOW` | `24h` | Span of every `…LongTerm` value: `usedLongTermPeak`, `cpuThrottledLongTermShare`, `cpuThrottledLongTermSeconds` and `oomKilledLongTerm` (Go duration) |
 | `REBALANCE_RECENT_WINDOW` | `10m` | Span of every `…RecentAverage` value, for containers and nodes, so a model can tell lasting use from a short spike (Go duration). Keep it at least 4 scrape intervals long; a container younger than this has no `usedRecentAverage` and doesn't count in its node's |
 | `PROMETHEUS_TIMEOUT` | `3s` | Limit on all usage queries of one request; Prometheus slow or down leaves the usage empty, never blocks the request |
 | `REBALANCE_DETECTION_INTERVAL` | `30s` | Periodic detection tick (Go duration) |

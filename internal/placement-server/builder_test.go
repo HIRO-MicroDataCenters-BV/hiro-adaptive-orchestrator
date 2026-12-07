@@ -322,12 +322,13 @@ func TestBuildCurrentPlacements_AddsHistoryAndRecentOOMKills(t *testing.T) {
 		pod("other-exit", nil, ended("Error", time.Minute)),
 		pod("never-ended", nil, nil),
 	}
-	throttled := 0.25
+	throttledShare, throttledSeconds := 0.25, 2.5
 	history := map[string]map[string]datasource.ContainerHistory{"oom-then-restarted": {"app": {
 		UsedLongTermPeak: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("4m"), corev1.ResourceMemory: resource.MustParse("14Mi"),
 		},
-		CPUThrottledLongTerm: &throttled,
+		CPUThrottledLongTermShare:   &throttledShare,
+		CPUThrottledLongTermSeconds: &throttledSeconds,
 	}}}
 
 	got := buildCurrentPlacements(pods, nil, history, now.Add(-time.Hour))
@@ -339,10 +340,12 @@ func TestBuildCurrentPlacements_AddsHistoryAndRecentOOMKills(t *testing.T) {
 		}
 	}
 	if c := got[0].Containers[0]; c.Name != "app" || c.UsedLongTermPeak.Cpu().String() != "4m" ||
-		c.UsedLongTermPeak.Memory().String() != "14Mi" || c.CPUThrottledLongTerm != &throttled {
+		c.UsedLongTermPeak.Memory().String() != "14Mi" || c.CPUThrottledLongTermShare != &throttledShare ||
+		c.CPUThrottledLongTermSeconds != &throttledSeconds {
 		t.Errorf("history didn't land on its own container: %+v", c)
 	}
-	if c := got[1].Containers[0]; len(c.UsedLongTermPeak) != 0 || c.CPUThrottledLongTerm != nil {
+	if c := got[1].Containers[0]; len(c.UsedLongTermPeak) != 0 || c.CPUThrottledLongTermShare != nil ||
+		c.CPUThrottledLongTermSeconds != nil {
 		t.Errorf("another pod's history leaked in: %+v", c)
 	}
 }

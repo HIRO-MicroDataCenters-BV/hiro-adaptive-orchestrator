@@ -71,8 +71,8 @@ hiro-operator:
     REBALANCE_HISTORY_MESSAGE_MAX: "200"
 
     # Each container's usage over time in rebalance requests (usedRecentAverage, usedLongTermPeak,
-    # cpuThrottledLongTerm), from this Prometheus; empty leaves it off. deploy_full_stack_with_helm.sh
-    # fills it in when it installs Prometheus. The long-term window also bounds which OOM kills count;
+    # cpuThrottledLongTermShare, cpuThrottledLongTermSeconds), from this Prometheus; empty leaves it
+    # off. deploy_full_stack_with_helm.sh fills it in when it installs Prometheus. The long-term window also bounds which OOM kills count;
     # keep the recent window at least 4 scrape intervals long. The timeout covers all queries.
     PROMETHEUS_URL: ""
     REBALANCE_LONG_TERM_WINDOW: 24h

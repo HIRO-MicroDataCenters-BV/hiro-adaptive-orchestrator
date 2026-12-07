@@ -57,6 +57,8 @@ type ContainerHistory struct {
 	UsedRecentAverage corev1.ResourceList
 	// UsedLongTermPeak is the use a request has to cover: the 95th percentile of cpu, the maximum of memory.
 	UsedLongTermPeak corev1.ResourceList
-	// CPUThrottledLongTerm is the share of CPU periods throttled, 0–1.
-	CPUThrottledLongTerm *float64
+	// CPUThrottledLongTermShare is the share of CPU periods throttled, 0–1.
+	CPUThrottledLongTermShare *float64
+	// CPUThrottledLongTermSeconds is the time throttled; a high share with few seconds was a short burst.
+	CPUThrottledLongTermSeconds *float64
 }

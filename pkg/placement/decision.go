@@ -377,8 +377,12 @@ type ContainerInfo struct {
 	// UsedLongTermPeak is the use over LongTermWindow a request has to cover: p95 of cpu, maximum of memory.
 	UsedLongTermPeak corev1.ResourceList `json:"usedLongTermPeak,omitempty"`
 
-	// CPUThrottledLongTerm is the share of CPU periods throttled over LongTermWindow, 0–1; nil when unknown.
-	CPUThrottledLongTerm *float64 `json:"cpuThrottledLongTerm,omitempty"`
+	// CPUThrottledLongTermShare is the share of CPU periods throttled over LongTermWindow, 0–1; nil when unknown.
+	CPUThrottledLongTermShare *float64 `json:"cpuThrottledLongTermShare,omitempty"`
+
+	// CPUThrottledLongTermSeconds is the time throttled over LongTermWindow; a high share with few seconds was a
+	// short burst. Nil when unknown.
+	CPUThrottledLongTermSeconds *float64 `json:"cpuThrottledLongTermSeconds,omitempty"`
 
 	// OOMKilledLongTerm is true when the container's last termination, inside LongTermWindow, was an OOM kill.
 	OOMKilledLongTerm bool `json:"oomKilledLongTerm"`

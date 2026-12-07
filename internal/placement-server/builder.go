@@ -533,14 +533,15 @@ func buildContainerInfo(pod *corev1.Pod, used map[string]corev1.ResourceList,
 	infos := make([]ContainerInfo, 0, len(pod.Spec.Containers))
 	for _, c := range pod.Spec.Containers {
 		infos = append(infos, ContainerInfo{
-			Name:                 c.Name,
-			Requests:             c.Resources.Requests,
-			Limits:               c.Resources.Limits,
-			UsedNow:              used[c.Name],
-			UsedRecentAverage:    history[c.Name].UsedRecentAverage,
-			UsedLongTermPeak:     history[c.Name].UsedLongTermPeak,
-			CPUThrottledLongTerm: history[c.Name].CPUThrottledLongTerm,
-			OOMKilledLongTerm:    oomKilledSince(pod.Status.ContainerStatuses, c.Name, since),
+			Name:                        c.Name,
+			Requests:                    c.Resources.Requests,
+			Limits:                      c.Resources.Limits,
+			UsedNow:                     used[c.Name],
+			UsedRecentAverage:           history[c.Name].UsedRecentAverage,
+			UsedLongTermPeak:            history[c.Name].UsedLongTermPeak,
+			CPUThrottledLongTermShare:   history[c.Name].CPUThrottledLongTermShare,
+			CPUThrottledLongTermSeconds: history[c.Name].CPUThrottledLongTermSeconds,
+			OOMKilledLongTerm:           oomKilledSince(pod.Status.ContainerStatuses, c.Name, since),
 		})
 	}
 	return infos
