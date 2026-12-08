@@ -19,6 +19,7 @@ const (
 // the rules' answer and every model's answer are judged against it.
 type Assessment struct {
 	req     placement.DecisionRequest
+	cfg     Config
 	classes map[string]nodeClass
 	gates   gates
 }
@@ -26,7 +27,12 @@ type Assessment struct {
 // Assess works out the facts and gates for one rebalance request.
 func Assess(req placement.DecisionRequest, now time.Time, cfg Config) Assessment {
 	classes := classifyNodes(req, cfg)
-	return Assessment{req: req, classes: classes, gates: applyGates(req, now, cfg, classes)}
+	return Assessment{req: req, cfg: cfg, classes: classes, gates: applyGates(req, now, cfg, classes)}
+}
+
+// Config is the settings the request is judged with; a model reads the app policy from it.
+func (a Assessment) Config() Config {
+	return a.cfg
 }
 
 // RulesAnswer is the first rule that matches, checked like any model's answer; it is every model's fallback.

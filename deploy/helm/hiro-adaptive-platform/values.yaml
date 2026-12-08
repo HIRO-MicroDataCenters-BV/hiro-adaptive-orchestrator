@@ -344,6 +344,12 @@ aiDecisionService:
     AI_DECISION_SERVICE_REBALANCE_FLIP_MOVE_ACTION_WINDOW: 30m
     # Node conditions that mark a Ready node at risk (comma-separated).
     AI_DECISION_SERVICE_REBALANCE_RISK_CONDITIONS: MemoryPressure,DiskPressure,PIDPressure,NetworkUnavailable
+    # App policy the rebalance model is given, as shares of a pod's request: more pods or a bigger request above
+    # GROW_ABOVE, one pod fewer when every pod would stay below SHRINK_BELOW, and a resize adds RESIZE_STEP.
+    # SHRINK_BELOW must be below GROW_ABOVE.
+    AI_DECISION_SERVICE_REBALANCE_GROW_ABOVE: "0.8"
+    AI_DECISION_SERVICE_REBALANCE_SHRINK_BELOW: "0.6"
+    AI_DECISION_SERVICE_REBALANCE_RESIZE_STEP: "0.5"
 
   resources:
     requests: { cpu: 50m, memory: 32Mi }

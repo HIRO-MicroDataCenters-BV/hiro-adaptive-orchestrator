@@ -102,6 +102,21 @@ func loadConfig() (server.Config, error) {
 	}
 	cfg.RebalanceConfig.RiskConditions = envList("AI_DECISION_SERVICE_REBALANCE_RISK_CONDITIONS",
 		cfg.RebalanceConfig.RiskConditions)
+	cfg.RebalanceConfig.GrowAbove, err = envFloat("AI_DECISION_SERVICE_REBALANCE_GROW_ABOVE",
+		cfg.RebalanceConfig.GrowAbove)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.RebalanceConfig.ShrinkBelow, err = envFloat("AI_DECISION_SERVICE_REBALANCE_SHRINK_BELOW",
+		cfg.RebalanceConfig.ShrinkBelow)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.RebalanceConfig.ResizeStep, err = envFloat("AI_DECISION_SERVICE_REBALANCE_RESIZE_STEP",
+		cfg.RebalanceConfig.ResizeStep)
+	if err != nil {
+		return cfg, err
+	}
 	cfg.LogLevel, err = envLogLevel("AI_DECISION_SERVICE_LOG_LEVEL", cfg.LogLevel)
 	if err != nil {
 		return cfg, err

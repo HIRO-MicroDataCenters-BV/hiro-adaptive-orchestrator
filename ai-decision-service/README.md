@@ -121,6 +121,9 @@ Every setting has a default (`server/config.go`) and an env var:
 | `AI_DECISION_SERVICE_REBALANCE_EAO_STALE_AFTER` | `5m` | EAO data older than this is ignored |
 | `AI_DECISION_SERVICE_REBALANCE_FLIP_MOVE_ACTION_WINDOW` | `30m` | How long a Move blocks churn and ping-pong moves |
 | `AI_DECISION_SERVICE_REBALANCE_RISK_CONDITIONS` | `MemoryPressure,DiskPressure,PIDPressure,NetworkUnavailable` | Node conditions that mark a node at risk when `True` |
+| `AI_DECISION_SERVICE_REBALANCE_GROW_ABOVE` | `0.8` | Share of its request a pod may use before the app grows: more pods when its recent average is above it, a bigger request when its long-term peak is |
+| `AI_DECISION_SERVICE_REBALANCE_SHRINK_BELOW` | `0.6` | One pod fewer only when every pod would average below this share of each request without it. Must be below `GROW_ABOVE` |
+| `AI_DECISION_SERVICE_REBALANCE_RESIZE_STEP` | `0.5` | Share of the current request a resize adds |
 | `AI_DECISION_SERVICE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; `debug` adds the full request body |
 
 An invalid value stops the service at startup with a clear error.
