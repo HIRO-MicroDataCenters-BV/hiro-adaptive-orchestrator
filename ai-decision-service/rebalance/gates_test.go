@@ -146,6 +146,14 @@ func TestBlocks(t *testing.T) {
 			},
 		},
 		{
+			name:  "a hold from the EAO's last update, 10 minutes ago, still holds",
+			setup: func(r *placement.DecisionRequest) { r.EAOProfile = eao(placement.EAOVerdictHold, 10*time.Minute, nil) },
+			want: map[string]string{
+				"move": "EAO holds the workload for lack of energy", "scale up": "for lack of energy",
+				"resize": "for lack of energy",
+			},
+		},
+		{
 			name: "PDB wins over the hold for a move",
 			setup: func(r *placement.DecisionRequest) {
 				r.RebalanceContext.PDB = &placement.RebalancePDB{Name: "web"}
@@ -154,8 +162,10 @@ func TestBlocks(t *testing.T) {
 			want: map[string]string{"move": "PDB web", "scale up": "EAO holds", "resize": "EAO holds"},
 		},
 		{
-			name:  "stale EAO hold",
-			setup: func(r *placement.DecisionRequest) { r.EAOProfile = eao(placement.EAOVerdictHold, 10*time.Minute, nil) },
+			name: "stale EAO hold",
+			setup: func(r *placement.DecisionRequest) {
+				r.EAOProfile = eao(placement.EAOVerdictHold, DefaultEAOStaleAfter+time.Minute, nil)
+			},
 		},
 		{
 			name: "EAO hold with a bad lastUpdated",

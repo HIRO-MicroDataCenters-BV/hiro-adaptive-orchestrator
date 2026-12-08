@@ -8,8 +8,8 @@ import (
 
 // Defaults; cmd/main.go overrides each from its env var.
 const (
-	// EAO data older than this is ignored by the rules
-	DefaultEAOStaleAfter = 5 * time.Minute
+	// EAO data older than this is ignored by the rules; above the EAO's 10-minute updates, so a Hold holds in between
+	DefaultEAOStaleAfter = 15 * time.Minute
 	// Time window to prevent flip-flop moves
 	DefaultFlipMoveActionWindow = 30 * time.Minute
 	// Share of its request a pod may use, on average or at its peak, before the app needs more
