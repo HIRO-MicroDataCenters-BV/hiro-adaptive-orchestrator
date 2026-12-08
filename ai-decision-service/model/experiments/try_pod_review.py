@@ -173,8 +173,9 @@ def questions(req, pod):  # {name: (its own facts, question, when yes, when no)}
     if g["fewer pods"] and recent:
         k = w["replicas"] / (w["replicas"] - 1)  # the same load spread over one pod less
         q["can lose one"] = (
-            "With one pod less, this pod would average "
-            + " and ".join(f"{pct(s * k)} of its {r} request" for r, s in recent.items()) + ".",
+            "With one pod less, this pod would average "  # Kev doubts "0%" (yes 0.64), not "at most 1%" (0.77-0.84)
+            + " and ".join(f"{'at most 1%' if pct(s * k) == '0%' else pct(s * k)} of its {r} request"
+                           for r, s in recent.items()) + ".",
             "Can the app give up one pod?",
             f"with one pod less, it would average less than {SHRINK}% of each request",
             f"with one pod less, it would average {SHRINK}% or more of a request")

@@ -138,6 +138,15 @@ func TestKevPodQuestions(t *testing.T) {
 		t.Errorf("no fix allowed: got %v, want no questions", got)
 	}
 
+	// An idle pod: Kev doubts "0%", so the share is written as "at most 1%".
+	idle := pod
+	idle.Containers = []placement.ContainerInfo{containerUsing("0", "0", "32Mi")}
+	wantIdle := "With one pod less, this pod would average at most 1% of its cpu request. Can the app give up one pod?"
+	got := kevPodQuestions(req, idle, kevAllowed{fewerPods: true}, "", 0, cfg)[kevAskCanLoseOne].Instructions
+	if got != wantIdle {
+		t.Errorf("idle pod:\ngot  %q\nwant %q", got, wantIdle)
+	}
+
 	// No usage history (no Prometheus): no averages or peaks, so only the node questions, on the live reading.
 	req.RebalanceContext.RecentWindow = nil
 	pod.Containers[0].UsedRecentAverage, pod.Containers[0].UsedLongTermPeak = nil, nil

@@ -90,7 +90,11 @@ func kevPodQuestions(req placement.DecisionRequest, pod placement.PodPlacement, 
 		k := float64(w.Replicas) / float64(w.Replicas-1) // the same load spread over one pod less
 		after := make([]string, 0, len(recent))
 		for _, name := range slices.Sorted(maps.Keys(recent)) {
-			after = append(after, fmt.Sprintf("%s of its %s request", percent(recent[name]*k), name))
+			share := percent(recent[name] * k)
+			if share == "0%" {
+				share = "at most 1%" // Kev doubts an idle pod's "0%" (yes 0.64), not "at most 1%" (0.77-0.84)
+			}
+			after = append(after, fmt.Sprintf("%s of its %s request", share, name))
 		}
 		questions[kevAskCanLoseOne] = yesNo(
 			"With one pod less, this pod would average "+strings.Join(after, " and ")+".",
