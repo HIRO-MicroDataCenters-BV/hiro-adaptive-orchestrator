@@ -304,4 +304,4 @@ The code: `placementAnswer` and `checkPlacementAnswer` in `server/server.go`; `A
 | Flow | Provider | Adapter | Details |
 |---|---|---|---|
 | Placement | `kev` | `model/kev_model.go` | [kev_model.md](../ai-decision-service/model/kev_model.md): settings, how it works, accuracy, gaps, next steps |
-| Placement and rebalance | `openai-compatible` | `model/openai_model.go` | Any LLM with an OpenAI-style API, settings only ([2. Switch a model](#2-switch-a-model)). Placement: it sends each candidate's usage with the pod placed, zone, app pods and energy as JSON. Rebalance: it sends the whole request, plus what the gates block right now. |
+| Placement and rebalance | `openai-compatible` | `model/openai_model.go` | Any LLM with an OpenAI-style API, settings only ([2. Switch a model](#2-switch-a-model)). Placement: it sends each candidate's usage with the pod placed, zone, app pods and energy as JSON. Rebalance: it sends the whole request, how to read it, the app policy from the `AI_DECISION_SERVICE_REBALANCE_GROW_ABOVE` / `SHRINK_BELOW` / `RESIZE_STEP` settings, and what the gates block right now. |

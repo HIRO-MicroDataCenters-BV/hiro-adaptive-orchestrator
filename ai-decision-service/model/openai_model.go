@@ -33,7 +33,8 @@ Score every candidate from 0 to 100; the best node gets the highest score.
 	`then the less busy node.
 A node with unknown usage may still be chosen, but it is less certain.`
 
-// openAIRebalanceInstructions tells any LLM how to review a running app; the whole request comes as JSON.
+// openAIRebalanceInstructions tells any LLM how to review a running app and how to read the request, which comes as
+// JSON; the app policy and what's blocked are added per request.
 const openAIRebalanceInstructions = `You decide whether to change a running Kubernetes app, and how.
 You get the whole request as JSON. Answer with one action:
 - NoOp: change nothing. Right whenever nothing clearly needs to change.
@@ -45,7 +46,30 @@ Leave the fields the action doesn't use empty ("" or 0).
 A pod on a node whose Ready isn't "True" must move first, when a healthy node can take it.
 improvement: the expected gain, from 0 to 100.
 The operator ignores a change below rebalanceContext.workload.improvementThreshold.
-reason: one short sentence.`
+reason: one short sentence.
+
+How to read the request:
+- nodeStats[].resources: allocatable, requested and use per resource, in base units: cpu in millicores, memory in
+  bytes. usedNow is the live reading, usedRecentAverage the average over rebalanceContext.recentWindow; null is unknown.
+- A container's requests, limits and use are Kubernetes quantities, such as "50m" cpu or "64Mi" memory.
+  usedRecentAverage is its average over rebalanceContext.recentWindow. usedLongTermPeak is the use its request must
+  cover over rebalanceContext.longTermWindow: cpu's 95th percentile, memory's maximum. A missing value is unknown.
+- cpuThrottledLongTermShare is the share of cpu periods throttled over longTermWindow (0-1), and
+  cpuThrottledLongTermSeconds the time throttled: a high share with few seconds was a short burst.
+- oomKilledLongTerm: the container was killed for running out of memory within longTermWindow.
+- rebalanceContext.trigger is what started this review. For CPUThreshold and MemoryThreshold, value and threshold
+  are shares of the allocatable of the node named in node.
+- eaoProfile.verdict: RunNow, Hold (no new pods until holdUntil, as there's no energy) or Unknown.
+- rebalanceContext.history lists past decisions, newest first.`
+
+// openAIRebalancePolicy is the app policy, filled from the service's settings: grow above, shrink below, resize step.
+const openAIRebalancePolicy = `App policy, as shares of a pod's request:
+- More pods when most pods averaged above %[1]s of a request over recentWindow.
+- A bigger request when a container's usedLongTermPeak is above %[1]s of its request, or it was killed for running
+  out of memory: the new request is the current one plus %[3]s.
+- One pod fewer only when, without it, every pod would average below %[2]s of each request.
+- Without usedRecentAverage or usedLongTermPeak, don't change the app's size.
+- Judge a node's load by its usedRecentAverage, not usedNow, so a short spike changes nothing.`
 
 // chatRequest is an OpenAI-style chat completions request; only the fields used here.
 type chatRequest struct {
@@ -137,10 +161,13 @@ func (d *OpenAICompatibleDecider) DecidePlacement(ctx context.Context,
 	return answer, nil
 }
 
-// DecideRebalance asks the LLM for one action on the whole request, telling it what the gates block right now.
+// DecideRebalance asks the LLM for one action on the whole request, telling it the app policy from the settings
+// and what the gates block right now.
 func (d *OpenAICompatibleDecider) DecideRebalance(ctx context.Context, req placement.DecisionRequest,
 	assessment rebalance.Assessment) (placement.RebalanceDecisionResponse, error) {
-	instructions := openAIRebalanceInstructions
+	policy := assessment.Config()
+	instructions := openAIRebalanceInstructions + "\n\n" + fmt.Sprintf(openAIRebalancePolicy,
+		percent(policy.GrowAbove), percent(policy.ShrinkBelow), percent(policy.ResizeStep))
 	if blocked := assessment.Blocked(); len(blocked) > 0 {
 		instructions += "\nBlocked right now:\n- " + strings.Join(blocked, "\n- ")
 	}

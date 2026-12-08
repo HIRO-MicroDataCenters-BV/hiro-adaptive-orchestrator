@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -135,10 +136,13 @@ func TestOpenAIDecideRebalance(t *testing.T) {
 			PDB:               &placement.RebalancePDB{Name: "web", AllowedDisruptions: 0}, // blocks Move
 		},
 	}
-	assessment := rebalance.Assess(req, time.Now(), rebalance.DefaultConfig())
+	cfg := rebalance.DefaultConfig()
+	cfg.GrowAbove = 0.75 // not the default, so the check below proves the policy comes from the settings
+	assessment := rebalance.Assess(req, time.Now(), cfg)
 	if len(assessment.Blocked()) == 0 {
 		t.Fatal("the test request must block something, so the prompt check below means something")
 	}
+	wantPolicy := fmt.Sprintf(openAIRebalancePolicy, "75%", "60%", "50%")
 	cases := []struct {
 		name    string
 		reply   string
@@ -160,6 +164,9 @@ func TestOpenAIDecideRebalance(t *testing.T) {
 				if len(sent.Messages) != 2 {
 					t.Errorf("got %d messages, want the instructions and the facts", len(sent.Messages))
 					return
+				}
+				if !strings.Contains(sent.Messages[0].Content, wantPolicy) {
+					t.Errorf("the instructions do not hold the app policy from the settings:\n%s", wantPolicy)
 				}
 				for _, reason := range assessment.Blocked() {
 					if !strings.Contains(sent.Messages[0].Content, reason) {
