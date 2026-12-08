@@ -1,0 +1,335 @@
+{
+ "requestId": "02dea440-4a6a-4d7b-bbec-cf731d8000c2",
+ "timestamp": "2026-12-07T17:33:30Z",
+ "pod": null,
+ "aoProfile": {
+  "profileName": "orchestrationprofile-2",
+  "strategy": "Spread",
+  "awareness": {
+   "cpu": false,
+   "memory": false,
+   "gpu": false,
+   "energy": true
+  },
+  "currentPlacement": {
+   "podName": "",
+   "phase": ""
+  },
+  "rebalancing": {
+   "enabled": true,
+   "cooldownSeconds": 300,
+   "triggerConditions": [
+    "CPUThreshold",
+    "MemoryThreshold",
+    "EnergyThreshold",
+    "NodeFailure",
+    "PeriodicReview"
+   ],
+   "replicasExternallyManaged": false,
+   "resourcesExternallyManaged": false
+  }
+ },
+ "eaoProfile": {
+  "priority": "Optional",
+  "energyConsumptionWatts": 200,
+  "decision": {
+   "action": "Scheduled",
+   "reason": "Optional priority - scheduled for optimal energy slot (1000W >= 200W)",
+   "nextEvaluationTime": "2026-12-07T18:00:00+00:00",
+   "scheduledSlot": {
+    "slotStart": "2026-12-07T18:00:00+00:00",
+    "slotEnd": "2026-12-08T00:00:00+00:00"
+   }
+  },
+  "energyMetrics": {
+   "requiredWatts": 200,
+   "sufficient": false,
+   "currentSlotAvailableWatts": 2000
+  },
+  "lastUpdated": "2026-12-07T17:23:51.375559+00:00",
+  "verdict": "Hold",
+  "holdUntil": "2026-12-07T18:00:00Z"
+ },
+ "nodeStats": [
+  {
+   "name": "sample-worker",
+   "candidate": true,
+   "labels": {
+    "beta.kubernetes.io/arch": "arm64",
+    "beta.kubernetes.io/os": "linux",
+    "kubernetes.io/arch": "arm64",
+    "kubernetes.io/hostname": "sample-worker",
+    "kubernetes.io/os": "linux"
+   },
+   "unschedulable": false,
+   "conditions": {
+    "DiskPressure": "False",
+    "MemoryPressure": "False",
+    "PIDPressure": "False",
+    "Ready": "True"
+   },
+   "platform": {
+    "arch": "arm64",
+    "os": "linux",
+    "kernel": "7.0.14-linuxkit",
+    "runtime": "containerd://2.2.0",
+    "kubelet": "v1.35.0"
+   },
+   "resources": {
+    "cpu": {
+     "allocatable": 16000,
+     "requested": 810,
+     "usedNow": 167,
+     "usedRecentAverage": 128
+    },
+    "ephemeral-storage": {
+     "allocatable": 101129359360,
+     "requested": 0,
+     "usedNow": null
+    },
+    "hugepages-1Gi": {
+     "allocatable": 0,
+     "requested": 0,
+     "usedNow": null
+    },
+    "hugepages-2Mi": {
+     "allocatable": 0,
+     "requested": 0,
+     "usedNow": null
+    },
+    "hugepages-32Mi": {
+     "allocatable": 0,
+     "requested": 0,
+     "usedNow": null
+    },
+    "hugepages-64Ki": {
+     "allocatable": 0,
+     "requested": 0,
+     "usedNow": null
+    },
+    "memory": {
+     "allocatable": 49897644032,
+     "requested": 866123776,
+     "usedNow": 5126234112
+    },
+    "pods": {
+     "allocatable": 110,
+     "requested": 15,
+     "usedNow": null
+    }
+   },
+   "appPods": 1,
+   "energy": null,
+   "observedAt": "2026-12-07T17:33:30Z"
+  },
+  {
+   "name": "sample-worker2",
+   "candidate": true,
+   "labels": {
+    "beta.kubernetes.io/arch": "arm64",
+    "beta.kubernetes.io/os": "linux",
+    "kubernetes.io/arch": "arm64",
+    "kubernetes.io/hostname": "sample-worker2",
+    "kubernetes.io/os": "linux"
+   },
+   "unschedulable": false,
+   "conditions": {
+    "DiskPressure": "False",
+    "MemoryPressure": "False",
+    "PIDPressure": "False",
+    "Ready": "True"
+   },
+   "platform": {
+    "arch": "arm64",
+    "os": "linux",
+    "kernel": "7.0.14-linuxkit",
+    "runtime": "containerd://2.2.0",
+    "kubelet": "v1.35.0"
+   },
+   "resources": {
+    "cpu": {
+     "allocatable": 16000,
+     "requested": 1000,
+     "usedNow": 150,
+     "usedRecentAverage": 113
+    },
+    "ephemeral-storage": {
+     "allocatable": 101129359360,
+     "requested": 0,
+     "usedNow": null
+    },
+    "hugepages-1Gi": {
+     "allocatable": 0,
+     "requested": 0,
+     "usedNow": null
+    },
+    "hugepages-2Mi": {
+     "allocatable": 0,
+     "requested": 0,
+     "usedNow": null
+    },
+    "hugepages-32Mi": {
+     "allocatable": 0,
+     "requested": 0,
+     "usedNow": null
+    },
+    "hugepages-64Ki": {
+     "allocatable": 0,
+     "requested": 0,
+     "usedNow": null
+    },
+    "memory": {
+     "allocatable": 49897644032,
+     "requested": 891289600,
+     "usedNow": 4016832512
+    },
+    "pods": {
+     "allocatable": 110,
+     "requested": 14,
+     "usedNow": null
+    }
+   },
+   "appPods": 0,
+   "energy": null,
+   "observedAt": "2026-12-07T17:33:30Z"
+  }
+ ],
+ "rebalanceContext": {
+  "reason": "EnergyThreshold: energy gate: Optional priority - scheduled for optimal energy slot (1000W >= 200W); held until 2026-12-07T18:00:00Z",
+  "decisionId": "02dea440-4a6a-4d7b-bbec-cf731d8000c2",
+  "currentPlacements": [
+   {
+    "podName": "nginx-deployment-2-6cd6b4cf76-r4xjz",
+    "nodeName": "sample-worker",
+    "phase": "Running",
+    "containers": [
+     {
+      "name": "nginx-2",
+      "requests": {
+       "cpu": "50m",
+       "memory": "64Mi"
+      },
+      "limits": {
+       "cpu": "100m",
+       "memory": "128Mi"
+      },
+      "usedNow": {
+       "cpu": "0",
+       "memory": "12920Ki"
+      },
+      "usedRecentAverage": {
+       "cpu": "0"
+      },
+      "usedLongTermPeak": {
+       "cpu": "0",
+       "memory": "12920Ki"
+      },
+      "cpuThrottledLongTermShare": 0,
+      "cpuThrottledLongTermSeconds": 0,
+      "oomKilledLongTerm": false
+     }
+    ]
+   }
+  ],
+  "history": [
+   {
+    "action": "NoOp",
+    "outcome": "NoOp",
+    "trigger": "EnergyThreshold",
+    "reason": "NoChange",
+    "message": "no rule matched; blocked: new pods: EAO holds until 2026-12-07T18:00:00Z (decidedBy=rules)",
+    "decidedBy": "rules",
+    "firstAt": null,
+    "at": "2026-12-07T17:28:30Z"
+   },
+   {
+    "action": "NoOp",
+    "outcome": "NoOp",
+    "trigger": "EnergyThreshold",
+    "reason": "NoChange",
+    "message": "no rule matched (decidedBy=fallback)",
+    "decidedBy": "fallback",
+    "firstAt": null,
+    "at": "2026-12-07T17:23:30Z"
+   },
+   {
+    "action": "NoOp",
+    "outcome": "NoOp",
+    "trigger": "EnergyThreshold",
+    "reason": "NoChange",
+    "message": "no rule matched; blocked: new pods: EAO holds until 2026-12-07T18:00:00Z (decidedBy=rules)",
+    "decidedBy": "rules",
+    "firstAt": null,
+    "at": "2026-12-07T17:18:30Z"
+   },
+   {
+    "action": "NoOp",
+    "outcome": "NoOp",
+    "trigger": "EnergyThreshold",
+    "reason": "NoChange",
+    "message": "no rule matched (decidedBy=fallback)",
+    "decidedBy": "fallback",
+    "firstAt": null,
+    "at": "2026-12-07T17:13:30Z"
+   },
+   {
+    "action": "NoOp",
+    "outcome": "NoOp",
+    "trigger": "EnergyThreshold",
+    "reason": "NoChange",
+    "message": "no rule matched; blocked: new pods: EAO holds until 2026-12-07T18:00:00Z (decidedBy=rules)",
+    "decidedBy": "rules",
+    "firstAt": null,
+    "at": "2026-12-07T17:08:30Z"
+   },
+   {
+    "action": "NoOp",
+    "outcome": "NoOp",
+    "trigger": "EnergyThreshold",
+    "reason": "NoChange",
+    "message": "no rule matched (decidedBy=fallback)",
+    "decidedBy": "fallback",
+    "firstAt": null,
+    "at": "2026-12-07T17:03:30Z"
+   },
+   {
+    "action": "NoOp",
+    "outcome": "NoOp",
+    "trigger": "EnergyThreshold",
+    "reason": "NoChange",
+    "message": "no rule matched; blocked: new pods: EAO holds until 2026-12-07T18:00:00Z (decidedBy=rules)",
+    "decidedBy": "rules",
+    "firstAt": null,
+    "at": "2026-12-07T16:58:30Z"
+   },
+   {
+    "action": "NoOp",
+    "outcome": "NoOp",
+    "trigger": "EnergyThreshold",
+    "reason": "NoChange",
+    "message": "no rule matched (decidedBy=fallback)",
+    "decidedBy": "fallback",
+    "count": 7,
+    "firstAt": "2026-12-07T13:28:30Z",
+    "at": "2026-12-07T16:53:30Z"
+   }
+  ],
+  "historyWindow": "1h0m0s",
+  "consecutiveFailures": 0,
+  "escalationThreshold": 3,
+  "trigger": {
+   "type": "EnergyThreshold"
+  },
+  "workload": {
+   "kind": "Deployment",
+   "name": "nginx-deployment-2",
+   "namespace": "default",
+   "replicas": 1,
+   "minReplicas": 1,
+   "maxReplicas": 10,
+   "improvementThreshold": 20
+  },
+  "longTermWindow": "24h0m0s",
+  "recentWindow": "10m0s"
+ }
+}
