@@ -73,7 +73,7 @@ Off by default (`AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER` empty). It has it
 3. The model is asked, and given up on after `AI_DECISION_SERVICE_REBALANCE_MODEL_TIMEOUT`.
 4. **Check**, the same for every model: the gates and validate above, plus the **must-do**: while a pod is on a down node and a healthy node can take it, the answer must move a pod off a down node. A model error, a timeout or a failed check sends the rules' answer with `decidedBy: fallback`.
 
-The built-in `openai-compatible` adapter lets any OpenAI-style LLM do rebalance with settings only: see [settings and example values](../docs/decision-models.md#2-switch-a-model).
+Two adapters do rebalance with settings only: Kev, which asks yes/no questions per pod and counts the votes ([kev_rebalance.md](model/kev_rebalance.md)), and `openai-compatible` for any OpenAI-style LLM. See [settings and example values](../docs/decision-models.md#2-switch-a-model).
 
 Each answer writes one JSON log line: `requestId`, `flow`, `decidedBy`, `latencyMilliSec`, `inputHash` (same input, same hash), `nodes` and the response.
 

@@ -271,6 +271,9 @@ And `assessment`, worked out by the shared rules:
 | `assessment.Blocked()` | What is blocked right now, in words, to put in the question |
 | `assessment.Check(answer)` | Why an answer would be rejected, or `""` |
 | `assessment.RulesAnswer(scorerCfg)` | The rules' answer, which an adapter may return as its own |
+| `assessment.Config()` | The service's settings, including the app policy: `GrowAbove`, `ShrinkBelow`, `ResizeStep` |
+| `assessment.MoveGain(pod, scorerCfg)` | The pod's best other node, and what moving there gains on the placement score |
+| `assessment.StaysUnder(pod, target, resource, limit)` | Whether the target stays under a limit with the pod added |
 
 It returns a `placement.RebalanceDecisionResponse`:
 
@@ -282,6 +285,8 @@ It returns a `placement.RebalanceDecisionResponse`:
 | `containerName`, `targetCpu`, `targetMemory` | AdjustResources: Kubernetes quantities, e.g. `500m`, `512Mi` |
 | `improvement` | The expected gain. The operator carries out a Move, AdjustReplicas or AdjustResources only when it reaches `workload.improvementThreshold`. |
 | `reason`, `confidence` | Short text for the profile's status and events; 0–1, if known |
+
+An adapter with nothing to ask, such as Kev when no fix is allowed, returns `model.ErrNothingToAsk`: the rules answer, with `decidedBy: rules`.
 
 ## 5. What the service checks, for every model
 
@@ -304,4 +309,5 @@ The code: `placementAnswer` and `checkPlacementAnswer` in `server/server.go`; `A
 | Flow | Provider | Adapter | Details |
 |---|---|---|---|
 | Placement | `kev` | `model/kev_model.go` | [kev_model.md](../ai-decision-service/model/kev_model.md): settings, how it works, accuracy, gaps, next steps |
+| Rebalance | `kev` | `model/kev_rebalance.go` | [kev_rebalance.md](../ai-decision-service/model/kev_rebalance.md): yes/no questions per pod, the votes, why, measured, gaps |
 | Placement and rebalance | `openai-compatible` | `model/openai_model.go` | Any LLM with an OpenAI-style API, settings only ([2. Switch a model](#2-switch-a-model)). Placement: it sends each candidate's usage with the pod placed, zone, app pods and energy as JSON. Rebalance: it sends the whole request, how to read it, the app policy from the `AI_DECISION_SERVICE_REBALANCE_GROW_ABOVE` / `SHRINK_BELOW` / `RESIZE_STEP` settings, and what the gates block right now. |
