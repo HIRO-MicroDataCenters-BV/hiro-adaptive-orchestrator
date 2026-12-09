@@ -3,10 +3,12 @@ package scorer
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // Strategy returns the placement strategy from the profile, defaulting to Balanced.
@@ -18,17 +20,44 @@ func Strategy(profile *placement.AOProfileContext) string {
 	return strategy
 }
 
-// PodRequests sums the pod's container requests: CPU in millicores, memory in bytes.
-func PodRequests(pod *corev1.Pod) map[string]int64 {
-	resources := make(map[string]int64)
+// PodResources sums the pod's container requests, for every resource it asks for.
+func PodResources(pod *corev1.Pod) corev1.ResourceList {
+	total := corev1.ResourceList{}
 	if pod == nil {
-		return resources
+		return total
 	}
 	for _, container := range pod.Spec.Containers {
-		resources[corev1.ResourceCPU.String()] += container.Resources.Requests.Cpu().MilliValue()
-		resources[corev1.ResourceMemory.String()] += container.Resources.Requests.Memory().Value()
+		for name, q := range container.Resources.Requests {
+			sum := total[name]
+			sum.Add(q)
+			total[name] = sum
+		}
+	}
+	return total
+}
+
+// PodRequests is PodResources in NodeResource's units: CPU in millicores, every other resource in base units.
+func PodRequests(pod *corev1.Pod) map[string]int64 {
+	resources := make(map[string]int64)
+	for name, q := range PodResources(pod) {
+		resources[name.String()] = placement.BaseValue(name, q)
 	}
 	return resources
+}
+
+// Fits reports whether every resource the pod asks for fits in what the node has left, as the scheduler counts it:
+// a resource the node doesn't list has none, and an unknown requested can't be judged, so it passes.
+func Fits(node placement.NodeStat, pod map[string]int64) bool {
+	for name, want := range pod {
+		if want <= 0 {
+			continue
+		}
+		r, listed := node.Resources[name]
+		if !listed || (r.Requested != nil && *r.Requested+want > r.Allocatable) {
+			return false
+		}
+	}
+	return true
 }
 
 // ScoredResources picks the resources the profile cares about; none flagged means CPU and memory.
@@ -185,12 +214,51 @@ func spreadScore(node placement.NodeStat, util map[string]float64, counts Spread
 	return score
 }
 
+// UnitSize is the size of one unit of the named resource on the node, read from the label UnitSizeLabels pairs with
+// it (e.g. the memory of one GPU); false when no label is set for it, or the node's value is missing or not a quantity.
+func UnitSize(node placement.NodeStat, name string, cfg Config) (float64, bool) {
+	for _, pair := range cfg.UnitSizeLabels {
+		if resourceName, label, _ := strings.Cut(pair, "="); resourceName == name {
+			size, err := resource.ParseQuantity(node.Labels[label])
+			return size.AsApproximateFloat64(), err == nil && size.Sign() > 0
+		}
+	}
+	return 0, false
+}
+
+// smallestUnits is, for each sized resource the pod asks for, the smallest unit among the candidates it fits on.
+func smallestUnits(nodes []placement.NodeStat, pod map[string]int64, cfg Config) map[string]float64 {
+	smallest := map[string]float64{}
+	for name, want := range pod {
+		for _, node := range nodes {
+			size, sized := UnitSize(node, name, cfg)
+			if want > 0 && sized && node.Candidate && Fits(node, pod) && (smallest[name] == 0 || size < smallest[name]) {
+				smallest[name] = size
+			}
+		}
+	}
+	return smallest
+}
+
+// bestFit is the share of its score a node keeps: the smallest unit over its own, so the smallest unit that fits wins
+// and bigger ones stay free for pods that need them; a node with no known size keeps all of it.
+func bestFit(node placement.NodeStat, smallest map[string]float64, cfg Config) float64 {
+	share := 1.0
+	for name, smallestSize := range smallest {
+		if size, sized := UnitSize(node, name, cfg); sized {
+			share *= smallestSize / size
+		}
+	}
+	return share
+}
+
 // Score rates every candidate node 0–100 for the request's strategy; the reason names the best node.
 func Score(req placement.DecisionRequest, cfg Config) ([]placement.NodeScore, string) {
 	strategy := Strategy(req.AOProfile)
 	pod := PodRequests(req.Pod)
 	resources := ScoredResources(req.AOProfile)
 	counts := CountAppPodsPerZone(req.NodeStats, cfg)
+	smallest := smallestUnits(req.NodeStats, pod, cfg)
 
 	nodeScores := make([]placement.NodeScore, 0, len(req.NodeStats))
 	var bestNodeScore float64
@@ -201,7 +269,9 @@ func Score(req placement.DecisionRequest, cfg Config) ([]placement.NodeScore, st
 		}
 		var score float64
 		util, ok := Utilization(nodeStat, pod, resources)
-		if !ok {
+		if !Fits(nodeStat, pod) {
+			score = 0 // known even when usage isn't, e.g. a GPU pod on a node without GPUs
+		} else if !ok {
 			score = cfg.UnknownScore
 		} else if !Allowed(util, strategy, cfg) {
 			score = 0
@@ -215,6 +285,7 @@ func Score(req placement.DecisionRequest, cfg Config) ([]placement.NodeScore, st
 				score = balancedScore(util, cfg)
 			}
 		}
+		score *= bestFit(nodeStat, smallest, cfg)
 		nodeScores = append(nodeScores, placement.NodeScore{NodeName: nodeStat.Name, Score: score})
 		if bestNodeName == "" || score > bestNodeScore {
 			bestNodeScore = score

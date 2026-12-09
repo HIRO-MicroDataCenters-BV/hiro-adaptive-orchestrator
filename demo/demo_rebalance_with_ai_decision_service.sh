@@ -31,6 +31,9 @@
 #   NODE_FAILURE_REPLICAS  replicas in node-failure        (default: 3)
 #   NODE_DOWN_CMD          stops a node; %s is its name    (default: docker exec %s systemctl stop kubelet)
 #   NODE_UP_CMD            restarts a node; %s is its name (default: docker exec %s systemctl start kubelet)
+#   GPU_RESOURCE           the GPU the gpu scenario fakes   (default: nvidia.com/gpu)
+#   GPU_MEMORY_LABEL       node label with one GPU's memory (default: nvidia.com/gpu.memory, as the service's
+#                          AI_DECISION_SERVICE_SCORER_UNIT_SIZE_LABELS default pairs them)
 
 set -euo pipefail
 
@@ -45,17 +48,22 @@ NODE_FAILURE_REPLICAS=${NODE_FAILURE_REPLICAS:-3}
 NODE_DOWN_CMD=${NODE_DOWN_CMD:-docker exec %s systemctl stop kubelet}
 NODE_UP_CMD=${NODE_UP_CMD:-docker exec %s systemctl start kubelet}
 DEMO_AUTO=${DEMO_AUTO:-false}
+GPU_RESOURCE=${GPU_RESOURCE:-nvidia.com/gpu}
+GPU_MEMORY_LABEL=${GPU_MEMORY_LABEL:-nvidia.com/gpu.memory}
 
 POLL_SECONDS=3
 DEMO_PDB=hiro-demo-pdb
 DEMO_HPA=hiro-demo-hpa
 DEMO_VPA=hiro-demo-vpa
 CORDONED_LABEL=hiro-demo-cordoned
+DEMO_GPU_APP=hiro-demo-gpu
+FAKE_GPU_LABEL=hiro-demo-fake-gpu
 
 # name|what it shows. A new scenario is one line here plus a scenario_<name> function.
 SCENARIOS=(
   "healthy|Healthy cluster: the service answers NoOp"
   "placement|Packed, Balanced and Spread scoring for a new pod"
+  "gpu|A pod asking for one GPU gets the smallest GPU that fits (fake GPUs)"
   "energy-hold|Window closed: NoOp lists the hold, and a new pod waits behind the gate"
   "retry|A pod the gate held is retried once the window opens"
   "stuck-pod|A pod stuck on resources is left alone, not deleted in a loop"
@@ -206,9 +214,10 @@ show_recent_history() {
   history_lines | awk -F'|' 'NR<=3 {printf "         %s %s %s/%s trigger=%s: %s\n", $1, $2, $3, $4, $5, $11}'
 }
 
+# ai_decision_line <text> [message]: the latest log line with this message (default: the decision) and text.
 ai_decision_line() {
   kubectl logs "deployment/$AI_DEPLOYMENT" -n "$NAMESPACE" --since=15m 2>/dev/null \
-    | grep '"msg":"Decision made"' | grep -F -- "$1" | tail -1 || true
+    | grep -F "\"msg\":\"${2:-Decision made}\"" | grep -F -- "$1" | tail -1 || true
 }
 
 ai_decision_found() {
@@ -608,12 +617,82 @@ spec:
 EOF
 }
 
+# fake_gpu <node> <memory>: one fake GPU in the node's status, and its memory label as GPU Feature Discovery sets it.
+# The node is marked, so cleanup only ever touches nodes the demo faked.
+fake_gpu() {
+  local key=${GPU_RESOURCE//\//~1}
+  run kubectl patch node "$1" --subresource=status --type=json -p \
+    "[{\"op\":\"add\",\"path\":\"/status/capacity/$key\",\"value\":\"1\"},{\"op\":\"add\",\"path\":\"/status/allocatable/$key\",\"value\":\"1\"}]" \
+    >/dev/null
+  run kubectl label node "$1" "$GPU_MEMORY_LABEL=$2" "$FAKE_GPU_LABEL=true" --overwrite >/dev/null
+}
+
+remove_fake_gpus() {
+  local node key=${GPU_RESOURCE//\//~1}
+  for node in $(kubectl get nodes -l "$FAKE_GPU_LABEL=true" -o name 2>/dev/null | sed 's#^node/##' || true); do
+    run kubectl patch node "$node" --subresource=status --type=json -p \
+      "[{\"op\":\"remove\",\"path\":\"/status/capacity/$key\"},{\"op\":\"remove\",\"path\":\"/status/allocatable/$key\"}]" \
+      >/dev/null || true
+    run kubectl label node "$node" "$GPU_MEMORY_LABEL-" "$FAKE_GPU_LABEL-" >/dev/null || true
+  done
+}
+
+# real_gpus_present: a node already offers GPU_RESOURCE, so faking it would mix with real ones.
+real_gpus_present() {
+  kubectl get nodes -o jsonpath='{.items[*].status.allocatable}' 2>/dev/null | grep -qF "\"$GPU_RESOURCE\""
+}
+
+# create_gpu_app: a one-pod app asking for one GPU, with its own profile; same image and scheduler as the demo app.
+create_gpu_app() {
+  local image scheduler
+  image=$(kubectl get deployment "$APP" -n "$APP_NAMESPACE" -o jsonpath='{.spec.template.spec.containers[0].image}')
+  scheduler=$(kubectl get pods -n "$APP_NAMESPACE" -l "$APP_SELECTOR" -o jsonpath='{.items[0].spec.schedulerName}')
+  run kubectl apply -f - >/dev/null <<EOF
+apiVersion: orchestration.hiro.io/v1alpha1
+kind: OrchestrationProfile
+metadata:
+  name: $DEMO_GPU_APP
+spec:
+  applicationRef: {apiVersion: apps/v1, kind: Deployment, name: $DEMO_GPU_APP, namespace: $APP_NAMESPACE}
+  placement: {strategy: Balanced}
+EOF
+  run kubectl apply -n "$APP_NAMESPACE" -f - >/dev/null <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: $DEMO_GPU_APP
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: $DEMO_GPU_APP}}
+  template:
+    metadata: {labels: {app: $DEMO_GPU_APP}}
+    spec:
+      schedulerName: ${scheduler:-default-scheduler}
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: app
+          image: $image
+          resources: {limits: {$GPU_RESOURCE: "1", cpu: 50m, memory: 32Mi}}
+EOF
+}
+
+gpu_pod_scheduled() {
+  GPU_POD=$(kubectl get pods -n "$APP_NAMESPACE" -l "app=$DEMO_GPU_APP" \
+    -o jsonpath='{range .items[?(@.spec.nodeName)]}{.metadata.name}{"\n"}{end}' 2>/dev/null | head -1)
+  [ -n "$GPU_POD" ]
+}
+
 delete_demo_objects() {
   delete_pdb || true
   delete_hpa || true
   if vpa_installed; then
     run kubectl delete vpa "$DEMO_VPA" -n "$APP_NAMESPACE" --ignore-not-found >/dev/null || true
   fi
+  # Waits for its pod too: a pod still terminating holds its GPU, so the next run would find one node only.
+  run kubectl delete deployment "$DEMO_GPU_APP" -n "$APP_NAMESPACE" --ignore-not-found \
+    --cascade=foreground --wait --timeout=60s >/dev/null || true
+  run kubectl delete orchestrationprofile "$DEMO_GPU_APP" --ignore-not-found >/dev/null || true
+  remove_fake_gpus
 }
 
 scale_ai_service_down() {
@@ -747,6 +826,49 @@ scenario_placement() {
     scale_app "$APP_ORIGINAL_REPLICAS"
     wait_until 60 "$APP to scale back" live_pod_count_is "$APP_ORIGINAL_REPLICAS" || true
   done
+}
+
+scenario_gpu() {
+  local workers big small uid node
+  workers=$(worker_nodes)
+  big=$(printf '%s\n' "$workers" | sed -n 1p)
+  small=$(printf '%s\n' "$workers" | sed -n 2p)
+  if [ -z "$small" ]; then
+    skip "needs two worker nodes"
+    return 0
+  fi
+  if real_gpus_present; then
+    skip "the cluster already has $GPU_RESOURCE; this scenario only fakes GPUs on a cluster without them"
+    return 0
+  fi
+  narrate "Two fake GPUs: a big one on $big (H100-like, 80 GiB), a small one on $small (T4-like, 15 GiB).
+A pod asking for one GPU fits both, so it should get the small one and leave the big one free."
+  pause
+  fake_gpu "$big" 81559
+  fake_gpu "$small" 15360
+  create_gpu_app
+  if ! wait_until 90 "the GPU pod to schedule" gpu_pod_scheduled; then
+    fail "the GPU pod didn't schedule"
+    return 0
+  fi
+  node=$(kubectl get pod "$GPU_POD" -n "$APP_NAMESPACE" -o jsonpath='{.spec.nodeName}')
+  uid=$(kubectl get pod "$GPU_POD" -n "$APP_NAMESPACE" -o jsonpath='{.metadata.uid}')
+  if ! wait_until 20 "the service's decision for $GPU_POD" ai_decision_found "\"requestId\":\"$uid\""; then
+    fail "no decision logged for $GPU_POD"
+    return 0
+  fi
+  printf '       %s\n' "$(printf '%s' "$AI_LINE" | sed 's/.*"response"://' | cut -c1-200)"
+  case "$AI_LINE" in
+    *'"decidedBy":"model"'*)
+      # With a model on, the service still logs the scorer's own answer beside it.
+      expect_contains "The scorer's own answer named the small GPU best" \
+        "$(ai_decision_line "$uid" 'Scorer answer is in standby')" "\"reason\":\"Balanced: $small best"
+      skip "the placement model chose $node; which GPU a model prefers is the model's call"
+      return 0
+      ;;
+  esac
+  expect_contains "The scorer named the small GPU best" "$AI_LINE" "\"reason\":\"Balanced: $small best"
+  expect_equal "The GPU pod runs on the small GPU" "$node" "$small"
 }
 
 scenario_energy_hold() {

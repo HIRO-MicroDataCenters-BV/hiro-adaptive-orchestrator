@@ -196,7 +196,7 @@ graph TB
 ```
 
 - **Placement strategies** — `Balanced`, `Packed`, `Spread`
-- **Multi-dimensional resource awareness** — CPU, Memory, GPU, Energy
+- **Multi-dimensional resource awareness** — CPU, Memory, GPU ([GPUs and other devices](ai-decision-service/README.md#gpus-and-other-devices)), Energy
 - **Energy-aware orchestration** — optional integration with an `EnergyAwareOrchestration` CRD
 - **Dynamic rebalancing** — trigger-based (energy threshold, CPU/memory threshold, node failure, scheduled); hybrid periodic + event-driven detection feeding a decision lifecycle state machine — see [internal/rebalance/README.md](internal/rebalance/README.md)
 - **AI decisions with a replaceable model** — the AI Decision Service asks a model (Kev or any OpenAI-style LLM) for placement and rebalance, checks every answer, and falls back to code; switching models is config only — see [docs/decision-models.md](docs/decision-models.md)

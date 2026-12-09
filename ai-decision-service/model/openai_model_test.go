@@ -15,6 +15,7 @@ import (
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/ai-decision-service/scorer"
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 const (
@@ -29,7 +30,7 @@ func TestBuildLLMPlacementFacts(t *testing.T) {
 		inZone(nodeStat("sample-worker3", 4000, 0, 8<<30, 0, 2, false), "zone-a"), // left out, but its pods count in zone-a
 	)
 	// The JSON the LLM reads: usage with the pod placed, so 250m of 4000m CPU and 1088Mi of 8Gi memory on sample-worker.
-	want := `{"strategy":"Spread","pod":{"cpuMillicores":50,"memoryMiB":64},"nodes":[` +
+	want := `{"strategy":"Spread","pod":{"requests":{"cpu":"50m","memory":"64Mi"}},"nodes":[` +
 		`{"name":"sample-worker","usagePercentWithPod":{"cpu":6,"memory":13},` +
 		`"zone":"zone-a","appPodsInZone":3,"appPodsOnNode":1},` +
 		`{"name":"sample-worker2","usage":"unknown"}]}`
@@ -40,6 +41,27 @@ func TestBuildLLMPlacementFacts(t *testing.T) {
 	}
 	if string(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestBuildLLMPlacementFactsUnitSizes(t *testing.T) {
+	const gpu, gpuMemory = "example.com/gpu", "example.com/gpu.memory"
+	cfg := scorer.DefaultConfig()
+	cfg.UnitSizeLabels = []string{gpu + "=" + gpuMemory}
+	labelled := nodeStat("sample-worker", 4000, 0, 8<<30, 0, 0, true)
+	labelled.Labels = map[string]string{gpuMemory: "15360"}
+	req := kevTestRequest(labelled, nodeStat("sample-worker2", 4000, 0, 8<<30, 0, 0, true))
+	req.Pod.Spec.Containers[0].Resources.Requests[gpu] = resource.MustParse("1")
+
+	facts := buildLLMPlacementFacts(req, cfg)
+	if got := facts.Pod.Requests[gpu]; got.String() != "1" {
+		t.Errorf("pod requests %s = %s, want 1", gpu, got.String())
+	}
+	if got := facts.Nodes[0].UnitSizes[gpu]; got != 15360 {
+		t.Errorf("sample-worker unit size = %v, want 15360", got)
+	}
+	if facts.Nodes[1].UnitSizes != nil {
+		t.Errorf("sample-worker2 has no label, want no unit sizes, got %v", facts.Nodes[1].UnitSizes)
 	}
 }
 

@@ -90,6 +90,8 @@ func loadConfig() (server.Config, error) {
 	if err != nil {
 		return cfg, err
 	}
+	cfg.ScorerConfig.UnitSizeLabels = envList("AI_DECISION_SERVICE_SCORER_UNIT_SIZE_LABELS",
+		cfg.ScorerConfig.UnitSizeLabels)
 	cfg.RebalanceConfig.EAOStaleAfter, err = envDuration("AI_DECISION_SERVICE_REBALANCE_EAO_STALE_AFTER",
 		cfg.RebalanceConfig.EAOStaleAfter)
 	if err != nil {

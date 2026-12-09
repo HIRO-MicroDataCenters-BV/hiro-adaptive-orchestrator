@@ -38,6 +38,14 @@ const (
 				"cpu": {"allocatable": 4000, "requested": 3500}, "memory": {"allocatable": 8589934592, "requested": 0}}},
 			{"name":"node2", "candidate": true, "resources": {
 				"cpu": {"allocatable": 4000, "requested": 0}, "memory": {"allocatable": 8589934592, "requested": 0}}}]}`
+	// a 1-GPU pod: node1 has no GPU, even with its usage unknown; node2 has a free one
+	NoGPUPlacementBody = `{"requestId":"r0",
+		"pod": {"spec": {"containers": [{"name": "app", "resources": {"requests": {"example.com/gpu": "1"}}}]}},
+		"nodeStats": [
+			{"name":"node1", "candidate": true, "resources": {"cpu": {"allocatable": 4000}}},
+			{"name":"node2", "candidate": true, "resources": {
+				"cpu": {"allocatable": 4000, "requested": 0}, "memory": {"allocatable": 8589934592, "requested": 0},
+				"example.com/gpu": {"allocatable": 1, "requested": 0}}}]}`
 	// a 1-CPU pod fits on neither node, so there is nothing to ask the model
 	NothingFitsPlacementBody = `{"requestId":"r0",
 		"pod": {"spec": {"containers": [{"name": "app", "resources": {"requests": {"cpu": "1", "memory": "64Mi"}}}]}},
@@ -131,6 +139,13 @@ func TestPlacementUsesModel(t *testing.T) {
 		{
 			name:          "node the pod does not fit on is hidden from the model and scored 0",
 			body:          NoFitPlacementBody,
+			modelScores:   []placement.NodeScore{{NodeName: "node2", Score: 100}},
+			wantDecidedBy: placement.DecidedByModel,
+			wantScores:    []placement.NodeScore{{NodeName: "node2", Score: 100}, {NodeName: "node1", Score: 0}},
+		},
+		{
+			name:          "node without the GPU the pod asks for is hidden from the model and scored 0",
+			body:          NoGPUPlacementBody,
 			modelScores:   []placement.NodeScore{{NodeName: "node2", Score: 100}},
 			wantDecidedBy: placement.DecidedByModel,
 			wantScores:    []placement.NodeScore{{NodeName: "node2", Score: 100}, {NodeName: "node1", Score: 0}},

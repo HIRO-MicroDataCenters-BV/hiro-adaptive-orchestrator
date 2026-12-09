@@ -3,6 +3,7 @@ package rebalance
 import (
 	"fmt"
 
+	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/ai-decision-service/scorer"
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -38,7 +39,8 @@ func validateMove(resp placement.RebalanceDecisionResponse, req placement.Decisi
 	if resp.TargetNode == pod.NodeName {
 		return fmt.Sprintf("pod %q is already on %s", resp.PodName, pod.NodeName)
 	}
-	if node, ok := findNode(req.NodeStats, resp.TargetNode); !ok || !node.Candidate {
+	target, found := findNode(req.NodeStats, resp.TargetNode)
+	if !found || !target.Candidate {
 		return fmt.Sprintf("target %q is not a candidate", resp.TargetNode)
 	}
 	if classes[resp.TargetNode] != classHealthy {
@@ -46,6 +48,9 @@ func validateMove(resp placement.RebalanceDecisionResponse, req placement.Decisi
 	}
 	if classes[pod.NodeName] == classDown {
 		return "" // leaving a dead node is a must-do; the operator still enforces the PDB and the energy hold
+	}
+	if size, sized := podSize(pod); sized && !scorer.Fits(target, scorer.PodRequests(size)) {
+		return fmt.Sprintf("pod %q doesn't fit on %s", resp.PodName, resp.TargetNode)
 	}
 	return g.blocks(changeOf(resp, req))
 }

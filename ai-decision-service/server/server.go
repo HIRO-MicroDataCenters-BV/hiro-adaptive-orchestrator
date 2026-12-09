@@ -219,7 +219,7 @@ func hideNotAllowed(req placement.DecisionRequest, scorerCfg scorer.Config) (pla
 	var hidden []string
 	for i, node := range nodes {
 		util, known := scorer.Utilization(node, pod, resources) // unknown usage can't be judged, so it stays
-		if node.Candidate && known && !scorer.Allowed(util, strategy, scorerCfg) {
+		if node.Candidate && (!scorer.Fits(node, pod) || known && !scorer.Allowed(util, strategy, scorerCfg)) {
 			nodes[i].Candidate = false
 			hidden = append(hidden, node.Name)
 		}

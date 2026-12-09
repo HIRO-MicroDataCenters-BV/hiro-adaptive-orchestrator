@@ -56,6 +56,62 @@ func withRecentAverage(n placement.NodeStat, cpuAverage int64) placement.NodeSta
 	return n
 }
 
+// withOneGPU adds one GPU to the node; a nil requested means unknown.
+func withOneGPU(n placement.NodeStat, requested *int64) placement.NodeStat {
+	n.Resources[gpu] = placement.NodeResource{Allocatable: 1, Requested: requested}
+	return n
+}
+
+// podAsking is a pod with one container that requests these resources.
+func podAsking(requests corev1.ResourceList) *corev1.Pod {
+	pod := &corev1.Pod{}
+	pod.Spec.Containers = []corev1.Container{{Name: "app", Resources: corev1.ResourceRequirements{Requests: requests}}}
+	return pod
+}
+
+const gpu = "example.com/gpu" // any extended resource; the scorer names none
+
+func TestFits(t *testing.T) {
+	none, one := int64(0), int64(1)
+	cases := []struct {
+		name string
+		node placement.NodeStat
+		pod  map[string]int64
+		want bool
+	}{
+		{name: "a pod without GPUs fits a node without GPUs",
+			node: node("a", "", 1000, 0, 1000, 0, 0, true), pod: map[string]int64{"cpu": 100}, want: true},
+		{name: "a GPU pod doesn't fit a node without GPUs",
+			node: node("a", "", 1000, 0, 1000, 0, 0, true), pod: map[string]int64{"cpu": 100, gpu: 1}},
+		{name: "a GPU pod fits a free GPU",
+			node: withOneGPU(node("a", "", 1000, 0, 1000, 0, 0, true), &none), pod: map[string]int64{gpu: 1},
+			want: true},
+		{name: "a GPU pod doesn't fit a taken GPU",
+			node: withOneGPU(node("a", "", 1000, 0, 1000, 0, 0, true), &one), pod: map[string]int64{gpu: 1}},
+		{name: "an unknown requested can't be judged, so it fits",
+			node: withOneGPU(node("a", "", 1000, 0, 1000, 0, 0, true), nil), pod: map[string]int64{gpu: 1},
+			want: true},
+		{name: "a zero request is ignored",
+			node: node("a", "", 1000, 0, 1000, 0, 0, true), pod: map[string]int64{gpu: 0}, want: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Fits(c.node, c.pod); got != c.want {
+				t.Errorf("Fits() = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestPodRequestsCountsEveryResource(t *testing.T) {
+	pod := podAsking(corev1.ResourceList{"cpu": resource.MustParse("500m"), gpu: resource.MustParse("2")})
+	pod.Spec.Containers = append(pod.Spec.Containers, pod.Spec.Containers[0])
+	got := PodRequests(pod)
+	if got["cpu"] != 1000 || got[gpu] != 4 {
+		t.Errorf("PodRequests() = %v, want cpu 1000 and %s 4", got, gpu)
+	}
+}
+
 func TestFormulas(t *testing.T) {
 	// Test cases for the formula function can be added here.
 	cfg := DefaultConfig()
@@ -147,6 +203,9 @@ func TestValidate(t *testing.T) {
 		}, true},
 		{"empty zone label", func(c *Config) { c.ZoneLabel = "" }, true},
 		{"unknown score above 100", func(c *Config) { c.UnknownScore = 150 }, true},
+		{"no unit size labels", func(c *Config) { c.UnitSizeLabels = nil }, false},
+		{"unit size label without a label", func(c *Config) { c.UnitSizeLabels = []string{gpu} }, true},
+		{"unit size label without a resource", func(c *Config) { c.UnitSizeLabels = []string{"=" + gpu} }, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -205,6 +264,16 @@ func TestScore(t *testing.T) {
 		node("n2", "", 1000, 200, 1000, 100, 0, true),
 	}
 
+	// A GPU pod: n1 has no GPU, n2 has one free GPU; both are 20% full on cpu and memory.
+	freeGPU := int64(0)
+	gpuNodeStats := []placement.NodeStat{
+		node("n1", "", 1000, 200, 1000, 200, 0, true),
+		withOneGPU(node("n2", "", 1000, 200, 1000, 200, 0, true), &freeGPU),
+	}
+	gpuPod := podAsking(corev1.ResourceList{gpu: resource.MustParse("1")})
+	unknownWithoutGPU := node("n1", "", 1000, 0, 1000, 0, 0, true)
+	unknownWithoutGPU.Resources["cpu"] = placement.NodeResource{Allocatable: 1000} // usage unknown
+
 	cases := []struct {
 		name       string
 		req        placement.DecisionRequest
@@ -257,6 +326,22 @@ func TestScore(t *testing.T) {
 			req:        placement.DecisionRequest{AOProfile: profile("Packed"), NodeStats: candidateNodeStats},
 			wantReason: "Packed: n2 best",
 		},
+		{
+			name:       "a GPU pod scores 0 without a GPU, and taking the last GPU leaves Balanced to cpu and memory",
+			req:        placement.DecisionRequest{AOProfile: profile("Balanced"), NodeStats: gpuNodeStats, Pod: gpuPod},
+			wantScores: map[string]float64{"n1": 0, "n2": 80},
+		},
+		{
+			name:       "packed allows a node whose last GPU the pod takes",
+			req:        placement.DecisionRequest{AOProfile: profile("Packed"), NodeStats: gpuNodeStats, Pod: gpuPod},
+			wantScores: map[string]float64{"n1": 0, "n2": 20},
+		},
+		{
+			name: "a node without GPUs scores 0 for a GPU pod even when its usage is unknown",
+			req: placement.DecisionRequest{AOProfile: profile("Balanced"),
+				NodeStats: []placement.NodeStat{unknownWithoutGPU}, Pod: gpuPod},
+			wantScores: map[string]float64{"n1": 0},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -266,6 +351,62 @@ func TestScore(t *testing.T) {
 			}
 			for _, s := range scores {
 				if want, ok := c.wantScores[s.NodeName]; ok && !near(s.Score, want) {
+					t.Errorf("score of %s = %v, want %v", s.NodeName, s.Score, want)
+				}
+			}
+		})
+	}
+}
+
+func TestScorePrefersTheSmallestUnit(t *testing.T) {
+	const gpuMemory = "example.com/gpu.memory"
+	cfg := DefaultConfig()
+	cfg.UnitSizeLabels = []string{gpu + "=" + gpuMemory}
+	free, taken := int64(0), int64(1)
+	// gpuNode is 20% full on cpu and memory, with one GPU of this memory ("" for no label).
+	gpuNode := func(name, memory string, requested *int64) placement.NodeStat {
+		n := withOneGPU(node(name, "", 1000, 200, 1000, 200, 0, true), requested)
+		if memory != "" {
+			n.Labels = map[string]string{gpuMemory: memory}
+		}
+		return n
+	}
+	gpuPod := podAsking(corev1.ResourceList{gpu: resource.MustParse("1")})
+	cpuPod := podAsking(corev1.ResourceList{"cpu": resource.MustParse("0")})
+	cases := []struct {
+		name       string
+		nodes      []placement.NodeStat
+		pod        *corev1.Pod
+		wantScores map[string]float64
+	}{
+		{name: "the smallest GPU that fits wins",
+			nodes:      []placement.NodeStat{gpuNode("big", "81559", &free), gpuNode("small", "15360", &free)},
+			pod:        gpuPod,
+			wantScores: map[string]float64{"big": 80 * 15360.0 / 81559, "small": 80}},
+		{name: "a taken small GPU leaves the big one its whole score",
+			nodes:      []placement.NodeStat{gpuNode("big", "81559", &free), gpuNode("small", "15360", &taken)},
+			pod:        gpuPod,
+			wantScores: map[string]float64{"big": 80, "small": 0}},
+		{name: "a node without the label keeps its score",
+			nodes:      []placement.NodeStat{gpuNode("big", "", &free), gpuNode("small", "15360", &free)},
+			pod:        gpuPod,
+			wantScores: map[string]float64{"big": 80, "small": 80}},
+		{name: "a label that isn't a quantity counts as no label",
+			nodes:      []placement.NodeStat{gpuNode("big", "huge", &free), gpuNode("small", "15360", &free)},
+			pod:        gpuPod,
+			wantScores: map[string]float64{"big": 80, "small": 80}},
+		{name: "a pod without GPUs is unchanged",
+			nodes:      []placement.NodeStat{gpuNode("big", "81559", &free), gpuNode("small", "15360", &free)},
+			pod:        cpuPod,
+			wantScores: map[string]float64{"big": 80, "small": 80}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			req := placement.DecisionRequest{AOProfile: &placement.AOProfileContext{Strategy: "Balanced"},
+				NodeStats: c.nodes, Pod: c.pod}
+			scores, _ := Score(req, cfg)
+			for _, s := range scores {
+				if want := c.wantScores[s.NodeName]; !near(s.Score, want) {
 					t.Errorf("score of %s = %v, want %v", s.NodeName, s.Score, want)
 				}
 			}

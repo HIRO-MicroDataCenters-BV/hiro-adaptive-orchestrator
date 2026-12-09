@@ -3,6 +3,7 @@ package scorer
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Defaults; cmd/main.go overrides each from its env var.
@@ -14,6 +15,8 @@ const (
 	DefaultSpreadBalancedWeight = 0.1                           // under Spread, weight of the Balanced score as tie-break
 	DefaultZoneLabel            = "topology.kubernetes.io/zone" // node label that names its zone
 	DefaultUnknownScore         = 50.0                          // score for a node whose usage is unknown
+	// resource=label: the node label that sizes one unit of the resource; here GPU Feature Discovery's memory per GPU
+	DefaultUnitSizeLabel = "nvidia.com/gpu=nvidia.com/gpu.memory"
 )
 
 // Config holds the configuration for the scorer.
@@ -25,6 +28,8 @@ type Config struct {
 	SpreadBalancedWeight float64
 	ZoneLabel            string
 	UnknownScore         float64
+	// UnitSizeLabels are resource=label pairs; a pod asking for the resource prefers the smallest unit that fits.
+	UnitSizeLabels []string
 }
 
 // DefaultConfig returns the scorer settings with every default applied.
@@ -37,6 +42,7 @@ func DefaultConfig() Config {
 		SpreadBalancedWeight: DefaultSpreadBalancedWeight,
 		ZoneLabel:            DefaultZoneLabel,
 		UnknownScore:         DefaultUnknownScore,
+		UnitSizeLabels:       []string{DefaultUnitSizeLabel},
 	}
 }
 
@@ -68,6 +74,11 @@ func (c Config) Validate() error {
 	}
 	if c.UnknownScore < 0 || c.UnknownScore > 100 {
 		return fmt.Errorf("UnknownScore must be between 0 and 100, got %v", c.UnknownScore)
+	}
+	for _, pair := range c.UnitSizeLabels {
+		if name, label, ok := strings.Cut(pair, "="); !ok || name == "" || label == "" {
+			return fmt.Errorf("UnitSizeLabels entries must be resource=label, got %q", pair)
+		}
 	}
 	return nil
 }

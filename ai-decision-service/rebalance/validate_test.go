@@ -6,6 +6,7 @@ import (
 
 	orchestrationv1alpha1 "github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/api/v1alpha1"
 	"github.com/HIRO-MicroDataCenters-BV/hiro-adaptive-orchestrator/pkg/placement"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // validateRequest has healthy n1 and n2, at-risk n3, non-candidate n4; p1 runs on n1, p2 is Pending.
@@ -30,6 +31,19 @@ func TestValidate(t *testing.T) {
 	mv := func(pod, target string) resp { return resp{Action: move, PodName: pod, TargetNode: target} }
 	hold := eao(placement.EAOVerdictHold, time.Minute, nil)
 	underHold := func(r *placement.DecisionRequest) { r.EAOProfile = hold }
+	// gpuPodTo gives p1 one GPU and makes target n2 a sized node with this many free GPUs.
+	noneTaken := int64(0)
+	gpuPodTo := func(targetGPUs int64) func(r *placement.DecisionRequest) {
+		return func(r *placement.DecisionRequest) {
+			requests := tenPercent.DeepCopy()
+			requests["example.com/gpu"] = resource.MustParse("1")
+			r.RebalanceContext.CurrentPlacements[0].Containers = []placement.ContainerInfo{{Name: "app", Requests: requests}}
+			r.NodeStats[1] = sized("n2", 10)
+			if targetGPUs > 0 {
+				r.NodeStats[1].Resources["example.com/gpu"] = placement.NodeResource{Allocatable: targetGPUs, Requested: &noneTaken}
+			}
+		}
+	}
 
 	cases := []struct {
 		name  string
@@ -50,6 +64,9 @@ func TestValidate(t *testing.T) {
 		{name: "move without target", resp: mv("p1", ""), want: `target "" is not a candidate`},
 		{name: "move to non-candidate", resp: mv("p1", "n4"), want: `target "n4" is not a candidate`},
 		{name: "move to at-risk node", resp: mv("p1", "n3"), want: `target "n3" is not healthy`},
+		{name: "move a GPU pod to a node without a GPU", resp: mv("p1", "n2"), setup: gpuPodTo(0),
+			want: `pod "p1" doesn't fit on n2`},
+		{name: "move a GPU pod to a free GPU", resp: mv("p1", "n2"), setup: gpuPodTo(1)},
 		{
 			name:  "move blocked by a gate",
 			resp:  mv("p1", "n2"),

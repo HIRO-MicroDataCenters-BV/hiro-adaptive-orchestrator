@@ -234,7 +234,7 @@ It gets a `placement.DecisionRequest`:
 | `aoProfile.strategy`, `aoProfile.awareness` | `Balanced` (default), `Packed` or `Spread`; which resources matter |
 | `nodeStats[]` | One entry per node. Score only the `candidate: true` ones. Each has `resources` (`allocatable`, `requested`, `usedNow`, and in rebalance requests with Prometheus `usedRecentAverage` of the node's pods over `recentWindow`; CPU in millicores, memory in bytes), `appPods`, `labels` (with the zone), `taints`, `conditions` and `imagesPresent`. A null value means unknown, never zero. |
 
-**Only nodes the pod can go to are candidates.** The service has already hidden the nodes it doesn't fit on, or that would go over the Packed limit, and scores them 0 itself. If no node is left, it doesn't ask the model at all.
+**Only nodes the pod can go to are candidates.** The service has already hidden the nodes it doesn't fit on (every resource it asks for, GPUs included), or that would go over the Packed limit, and scores them 0 itself. If no node is left, it doesn't ask the model at all.
 
 It returns a `placement.DecisionResponse`:
 
@@ -249,6 +249,7 @@ Helpers in `scorer/`, so the adapter sees the same numbers as the scorer:
 | Helper | Gives |
 |---|---|
 | `scorer.Strategy`, `scorer.PodRequests`, `scorer.ScoredResources` | The strategy, the pod's requests, and the resources that matter |
+| `scorer.UnitSize(node, resource, cfg)` | The size of one unit of a resource on the node, such as one GPU's memory, from `AI_DECISION_SERVICE_SCORER_UNIT_SIZE_LABELS` |
 | `scorer.Utilization(node, pod, resources)` | Each resource's share with the pod placed, counting the recent average usage when present, otherwise live usage |
 | `scorer.MaxUtil`, `scorer.Average`, `scorer.CountAppPodsPerZone` | The busiest share, the average share, and this app's pods per zone |
 
@@ -295,7 +296,7 @@ Every answer is checked before it's sent. A rejected answer is never sent; the f
 | Placement: rejected when | Rebalance: rejected when |
 |---|---|
 | A candidate has no score, or two | A gate blocks it: a cooldown; replicas or resources another controller manages; a PDB with no disruptions left (Move); a fresh energy hold (anything that starts pods); a recent Move (churn, ping-pong) |
-| A node that isn't a candidate is scored | A Move names a pod that isn't in the request or isn't scheduled, its own node, or a target that isn't a healthy candidate |
+| A node that isn't a candidate is scored | A Move names a pod that isn't in the request or isn't scheduled, its own node, or a target that isn't a healthy candidate or that the pod doesn't fit on |
 | A score is outside 0–100, or is NaN | AdjustReplicas goes outside min..max, or keeps the same count |
 | | AdjustResources names an unknown container, has no target, or a target that isn't a positive quantity |
 | | It skips the **must-do**: while a pod is on a down node and a healthy node can take it, the answer must move a pod off a down node |

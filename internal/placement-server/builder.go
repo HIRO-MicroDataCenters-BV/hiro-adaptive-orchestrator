@@ -23,6 +23,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -387,6 +388,7 @@ func (b *DecisionContextBuilder) BuildRebalanceContext(
 		return nil, fmt.Errorf("listing candidate nodes for rebalance context: %w", err)
 	}
 	nodes = filterTolerated(ctx, nodes, pods)
+	nodes = filterMatchingAffinity(nodes, pods)
 
 	aoProfile := buildAOProfileContext(profile, nil)
 
@@ -475,6 +477,22 @@ func filterTolerated(ctx context.Context, nodes []*corev1.Node, pods []corev1.Po
 	kept := make([]*corev1.Node, 0, len(nodes))
 	for _, node := range nodes {
 		if toleratesAll(ctx, node.Spec.Taints, tolerations) {
+			kept = append(kept, node)
+		}
+	}
+	return kept
+}
+
+// filterMatchingAffinity drops nodes the app's pods' nodeSelector or required nodeAffinity rules out, mirroring the
+// scheduler's NodeAffinity filter, so a Move never targets a node such as a GPU too small for the pod.
+func filterMatchingAffinity(nodes []*corev1.Node, pods []corev1.Pod) []*corev1.Node {
+	if len(pods) == 0 {
+		return nodes
+	}
+	affinity := nodeaffinity.GetRequiredNodeAffinity(&pods[0])
+	kept := make([]*corev1.Node, 0, len(nodes))
+	for _, node := range nodes {
+		if match, _ := affinity.Match(node); match { // a term that can't be parsed matches nothing, as in the scheduler
 			kept = append(kept, node)
 		}
 	}

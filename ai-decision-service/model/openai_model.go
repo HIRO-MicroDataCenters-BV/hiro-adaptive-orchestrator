@@ -24,13 +24,15 @@ const ProviderOpenAICompatible = "openai-compatible"
 
 // openAIPlacementInstructions tells any LLM how to score; the facts come as JSON in the user message.
 const openAIPlacementInstructions = `You choose the node for a new Kubernetes pod.
-You get the placement strategy, the pod's size, and each candidate node's usage as it would be with the pod placed.
+You get the placement strategy, the pod's requests, and each candidate node's usage as it would be with the pod placed.
 Nodes the pod can't go to are already left out.
 Score every candidate from 0 to 100; the best node gets the highest score.
 - Balanced: no node should become a hotspot. Prefer the node whose busiest resource is lowest.
 - Packed: fill nodes already in use so others stay empty. Prefer the fuller node.
 - Spread: keep this app's pods apart. Prefer fewer of this app's pods in the node's zone, then fewer on the node, ` +
 	`then the less busy node.
+A node's unitSizes is the size of one unit of a resource the pod asks for, such as one GPU's memory. ` +
+	`Prefer the smallest unit, so bigger ones stay free for pods that need them.
 A node with unknown usage may still be chosen, but it is less certain.`
 
 // openAIRebalanceInstructions tells any LLM how to review a running app and how to read the request, which comes as
@@ -111,15 +113,16 @@ type llmPlacementFacts struct {
 	Nodes    []llmNode `json:"nodes"`
 }
 
+// llmPod is what the pod asks for: every resource, as Kubernetes quantities.
 type llmPod struct {
-	CPUMillicores int64 `json:"cpuMillicores"`
-	MemoryMiB     int64 `json:"memoryMiB"`
+	Requests corev1.ResourceList `json:"requests"`
 }
 
 // llmNode is one candidate; usage is "unknown" when it can't be read, and then there are no percentages.
 type llmNode struct {
 	Name                string             `json:"name"`
 	UsagePercentWithPod map[string]float64 `json:"usagePercentWithPod,omitempty"`
+	UnitSizes           map[string]float64 `json:"unitSizes,omitempty"` // one unit's size, e.g. a GPU's memory
 	Usage               string             `json:"usage,omitempty"`
 	Zone                string             `json:"zone,omitempty"`
 	AppPodsInZone       *int               `json:"appPodsInZone,omitempty"`
@@ -220,10 +223,7 @@ func buildLLMPlacementFacts(req placement.DecisionRequest, scorerCfg scorer.Conf
 	zonePods := scorer.CountAppPodsPerZone(req.NodeStats, scorerCfg).ZoneCounts // all nodes, so non-candidates count too
 	facts := llmPlacementFacts{
 		Strategy: scorer.Strategy(req.AOProfile),
-		Pod: llmPod{
-			CPUMillicores: pod[corev1.ResourceCPU.String()],
-			MemoryMiB:     pod[corev1.ResourceMemory.String()] / (1024 * 1024),
-		},
+		Pod:      llmPod{Requests: scorer.PodResources(req.Pod)},
 	}
 	for _, nodeStat := range req.NodeStats {
 		if !nodeStat.Candidate {
@@ -242,6 +242,14 @@ func buildLLMPlacementFacts(req placement.DecisionRequest, scorerCfg scorer.Conf
 			}
 		} else {
 			node.Usage = "unknown"
+		}
+		for name, want := range pod {
+			if size, sized := scorer.UnitSize(nodeStat, name, scorerCfg); want > 0 && sized {
+				if node.UnitSizes == nil {
+					node.UnitSizes = map[string]float64{}
+				}
+				node.UnitSizes[name] = size
+			}
 		}
 		facts.Nodes = append(facts.Nodes, node)
 	}

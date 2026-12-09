@@ -26,10 +26,38 @@ Utilisation is worked out per resource **after** placing the pod: `(max(requeste
 | `Balanced` (default) | Emptier nodes, no hotspots | `100 × (1 − highest utilisation)`, minus a penalty when CPU and memory are uneven |
 | `Spread` | Fewer of the app's pods per zone, then per node | Weighted mix of the zone part, the node part and the Balanced score |
 
-- **Allowed** (`scorer.Allowed`, one rule for the scorer and every model): the pod must fit (utilisation at most 100%), and under Packed no resource may go above the packed limit. A node that isn't allowed scores 0.
+- **Fits** (`scorer.Fits`, one rule for the scorer, every model and every Move): every resource the pod asks for, a GPU included, must fit in what the node has left. A resource the node doesn't list counts as none. A node it doesn't fit on scores 0.
+- **Allowed** (`scorer.Allowed`): utilisation of the scored resources is at most 100%, and under Packed no resource may go above the packed limit. A node that isn't allowed scores 0.
 - A node with unknown usage gets the neutral unknown score, and is never dropped.
 - The awareness flags pick the resources (CPU, memory). None set means both.
 - The reason names the best node, e.g. `Balanced: node-2 best (score 74)`.
+- **Smallest unit that fits:** for a resource listed in `AI_DECISION_SERVICE_SCORER_UNIT_SIZE_LABELS`, each score is multiplied by the smallest unit among the nodes it fits on, divided by this node's. See [GPUs and other devices](#gpus-and-other-devices).
+
+### GPUs and other devices
+
+A GPU is just another resource in the pod's requests, so nothing here names it. For a cluster with different GPUs (say an H100, a T4 and CPU-only nodes):
+
+| You want | How |
+|---|---|
+| A big model only on a big GPU | Required `nodeAffinity` on the GPU memory label; Kubernetes enforces it, and rebalance only moves the pod to nodes that match |
+| CPU work kept off GPU nodes | Taint the GPU nodes; GPU pods tolerate the taint |
+| A small model on the smallest GPU that fits | Nothing: with [GPU Feature Discovery](https://github.com/NVIDIA/k8s-device-plugin) labels, the default `nvidia.com/gpu=nvidia.com/gpu.memory` does it |
+| Another vendor or device | Add its `resource=label` pair to `AI_DECISION_SERVICE_SCORER_UNIT_SIZE_LABELS` |
+
+```yaml
+# a pod that needs more than 40 GiB per GPU
+resources:
+  limits:
+    nvidia.com/gpu: 1
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: nvidia.com/gpu.memory, operator: Gt, values: ["40960"]}  # MiB
+```
+
+Without a label, a node keeps its whole score. An app that states no GPU need may land on the smallest GPU, so state the need with `nodeAffinity`. GPU usage isn't measured yet.
 
 ### Placement model (`model/`)
 
@@ -104,6 +132,7 @@ Every setting has a default (`server/config.go`) and an env var:
 | `AI_DECISION_SERVICE_SCORER_SPREAD_BALANCED_WEIGHT` | `0.1` | Spread: weight of the Balanced tie-break |
 | `AI_DECISION_SERVICE_SCORER_ZONE_LABEL` | `topology.kubernetes.io/zone` | Node label that names its zone |
 | `AI_DECISION_SERVICE_SCORER_UNKNOWN_SCORE` | `50` | Score for a node whose usage is unknown |
+| `AI_DECISION_SERVICE_SCORER_UNIT_SIZE_LABELS` | `nvidia.com/gpu=nvidia.com/gpu.memory` | `resource=label` pairs, comma-separated: a pod asking for the resource prefers the smallest unit that fits, read from the node label. See [GPUs and other devices](#gpus-and-other-devices) |
 | `AI_DECISION_SERVICE_MODEL_PROVIDER` | `""` | Placement model: `""` = off (the scorer answers), `kev` = Kev's System One API, `openai-compatible` = any OpenAI-style LLM. See [docs/decision-models.md](../docs/decision-models.md) |
 | `AI_DECISION_SERVICE_MODEL_BASE_URL` | `""` | Model's address; the full URL is base URL + path. Required with a provider |
 | `AI_DECISION_SERVICE_MODEL_PATH` | `""` | Model's API path, e.g. `/v1/systemone` for Kev. Required with a provider |

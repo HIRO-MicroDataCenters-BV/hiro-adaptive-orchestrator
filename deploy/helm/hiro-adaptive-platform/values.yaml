@@ -314,6 +314,9 @@ aiDecisionService:
     AI_DECISION_SERVICE_SCORER_SPREAD_BALANCED_WEIGHT: "0.1"
     AI_DECISION_SERVICE_SCORER_ZONE_LABEL: topology.kubernetes.io/zone
     AI_DECISION_SERVICE_SCORER_UNKNOWN_SCORE: "50"
+    # resource=label pairs, comma-separated: a pod asking for the resource prefers the node whose unit of it
+    # is the smallest that fits, read from the label (GPU Feature Discovery labels a GPU's memory).
+    AI_DECISION_SERVICE_SCORER_UNIT_SIZE_LABELS: nvidia.com/gpu=nvidia.com/gpu.memory
 
     # Models are off by default, so the chart works on any cluster. To turn one on, set its provider,
     # address, path and name; see docs/decision-models.md.
