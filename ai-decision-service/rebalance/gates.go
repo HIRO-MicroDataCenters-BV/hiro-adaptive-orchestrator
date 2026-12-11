@@ -2,7 +2,6 @@ package rebalance
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 
@@ -17,99 +16,152 @@ type change struct {
 	source, target string // the nodes a moved pod leaves and lands on
 }
 
-// gates says what is blocked right now and why; "" or a missing key means allowed.
-type gates struct {
-	cooldown       string                                           // no change at all
-	blockedActions map[orchestrationv1alpha1.RebalanceAction]string // managed elsewhere, or the PDB
-	newPodsBlocked string                                           // the EAO holds new pods
-	blockedSources map[string]string                                // a recent move filled this node
-	blockedTargets map[string]string                                // a recent move emptied this node
+// block is one thing a gate forbids right now; each field left empty matches any change.
+type block struct {
+	action   orchestrationv1alpha1.RebalanceAction // only this action
+	addsPods bool                                  // only a change that starts new pods
+	source   string                                // only a move off this node
+	target   string                                // only a move onto this node
+	reason   string
 }
 
-// applyGates works out what isn't safe or allowed right now; classes exempts at-risk nodes from the churn guard.
+// gateInput is what every gate may read; classes tells which nodes are at risk.
+type gateInput struct {
+	req     placement.DecisionRequest
+	now     time.Time
+	cfg     Config
+	classes map[string]nodeClass
+}
+
+// allGates run in this order, and the first matching block gives the reason; a new gate is one func added here.
+var allGates = []func(gateInput) []block{cooldownGate, managedElsewhereGate, pdbGate, energyHoldGate, recentMovesGate}
+
+// gates is every block from every gate, in gate order.
+type gates []block
+
+// applyGates works out what isn't safe or allowed right now.
 func applyGates(req placement.DecisionRequest, now time.Time, cfg Config, classes map[string]nodeClass) gates {
-	g := gates{
-		blockedActions: map[orchestrationv1alpha1.RebalanceAction]string{},
-		blockedSources: map[string]string{},
-		blockedTargets: map[string]string{},
+	in := gateInput{req: req, now: now, cfg: cfg, classes: classes}
+	g := make(gates, 0, len(allGates))
+	for _, gate := range allGates {
+		g = append(g, gate(in)...)
 	}
-	rc := req.RebalanceContext
-
-	// 1. Cooldown: nothing may change until it ends.
-	if rc.CooldownUntil != nil && now.Before(rc.CooldownUntil.Time) {
-		g.cooldown = "cooldown until " + rc.CooldownUntil.UTC().Format(time.RFC3339)
-	}
-
-	// 2. Replicas or resources another controller manages.
-	if req.AOProfile != nil {
-		if req.AOProfile.Rebalancing.ReplicasExternallyManaged {
-			g.blockedActions[orchestrationv1alpha1.RebalanceActionAdjustReplicas] = "replicas are externally managed"
-		}
-		if req.AOProfile.Rebalancing.ResourcesExternallyManaged {
-			g.blockedActions[orchestrationv1alpha1.RebalanceActionAdjustResources] = "resources are externally managed"
-		}
-	}
-
-	// 3. PDB: a Move evicts a pod, which the budget doesn't allow right now.
-	if rc.PDB != nil && rc.PDB.AllowedDisruptions == 0 {
-		g.blockedActions[orchestrationv1alpha1.RebalanceActionMove] =
-			fmt.Sprintf("PDB %s does not allow disruptions", rc.PDB.Name)
-	}
-
-	// 4. EAO: no energy now, so any new pod would sit Pending.
-	g.newPodsBlocked = eaoHoldReason(req.EAOProfile, now, cfg)
-
-	// 5. Recent relocations. NewPodNode is set only when a replacement pod really appeared,
-	//    so a wrong-node Failed Move counts too.
-	cutoff := now.Add(-cfg.FlipMoveActionWindow)
-	for _, h := range rc.History {
-		if h.Action != orchestrationv1alpha1.RebalanceActionMove || h.NewPodNode == "" || !h.At.After(cutoff) {
-			continue
-		}
-		// Churn: don't take from a node we just filled, unless it's now at risk.
-		if classes[h.NewPodNode] != classAtRisk {
-			g.blockedSources[h.NewPodNode] = fmt.Sprintf("a recent move put a pod on %s", h.NewPodNode)
-		}
-		// Ping-pong: don't send back to a node we just emptied.
-		if h.SourceNode != "" {
-			g.blockedTargets[h.SourceNode] = fmt.Sprintf("a recent move took a pod off %s", h.SourceNode)
-		}
-	}
-
 	return g
 }
 
-// blocks says why c isn't allowed now, or "" when it is; the first reason wins.
+// cooldownGate blocks every change until the cooldown ends.
+func cooldownGate(in gateInput) []block {
+	until := in.req.RebalanceContext.CooldownUntil
+	if until == nil || !in.now.Before(until.Time) {
+		return nil
+	}
+	return []block{{reason: "cooldown until " + until.UTC().Format(time.RFC3339)}}
+}
+
+// managedElsewhereGate blocks the replicas or resources another controller owns.
+func managedElsewhereGate(in gateInput) []block {
+	if in.req.AOProfile == nil {
+		return nil
+	}
+	var blocks []block
+	if in.req.AOProfile.Rebalancing.ReplicasExternallyManaged {
+		blocks = append(blocks, block{action: orchestrationv1alpha1.RebalanceActionAdjustReplicas,
+			reason: "replicas are externally managed"})
+	}
+	if in.req.AOProfile.Rebalancing.ResourcesExternallyManaged {
+		blocks = append(blocks, block{action: orchestrationv1alpha1.RebalanceActionAdjustResources,
+			reason: "resources are externally managed"})
+	}
+	return blocks
+}
+
+// pdbGate blocks a Move, which evicts a pod, while the PDB allows no disruption.
+func pdbGate(in gateInput) []block {
+	pdb := in.req.RebalanceContext.PDB
+	if pdb == nil || pdb.AllowedDisruptions != 0 {
+		return nil
+	}
+	return []block{{action: orchestrationv1alpha1.RebalanceActionMove,
+		reason: fmt.Sprintf("PDB %s does not allow disruptions", pdb.Name)}}
+}
+
+// energyHoldGate blocks any change that starts new pods while the EAO holds them, as they would sit Pending.
+func energyHoldGate(in gateInput) []block {
+	why := eaoHoldReason(in.req.EAOProfile, in.now, in.cfg)
+	if why == "" {
+		return nil
+	}
+	return []block{{addsPods: true, reason: why}}
+}
+
+// recentMovesGate stops churn (taking a pod off a node a recent move filled, unless it's now at risk)
+// and ping-pong (moving one back to a node a recent move emptied).
+func recentMovesGate(in gateInput) []block {
+	cutoff := in.now.Add(-in.cfg.FlipMoveActionWindow)
+	var sources, targets []block
+	for _, h := range in.req.RebalanceContext.History {
+		// NewPodNode is set only when a replacement pod really appeared, so a wrong-node Failed Move counts too.
+		if h.Action != orchestrationv1alpha1.RebalanceActionMove || h.NewPodNode == "" || !h.At.After(cutoff) {
+			continue
+		}
+		if in.classes[h.NewPodNode] != classAtRisk {
+			sources = append(sources, block{source: h.NewPodNode,
+				reason: fmt.Sprintf("a recent move put a pod on %s", h.NewPodNode)})
+		}
+		if h.SourceNode != "" {
+			targets = append(targets, block{target: h.SourceNode,
+				reason: fmt.Sprintf("a recent move took a pod off %s", h.SourceNode)})
+		}
+	}
+	return append(sources, targets...) // a move that matches both gets the churn reason
+}
+
+// blocks says why c isn't allowed now, or "" when it is; the first matching block wins.
 func (g gates) blocks(c change) string {
 	if isNoChange(c.action) {
 		return ""
 	}
-	if g.cooldown != "" {
-		return g.cooldown
+	for _, b := range g {
+		if b.matches(c) {
+			return b.reason
+		}
 	}
-	if why := g.blockedActions[c.action]; why != "" {
-		return why
-	}
-	if c.addsPods && g.newPodsBlocked != "" {
-		return g.newPodsBlocked
-	}
-	if why := g.blockedSources[c.source]; why != "" {
-		return why
-	}
-	return g.blockedTargets[c.target]
+	return ""
 }
 
-// blockedReasons lists what is blocked right now, for the NoOp reason.
+// matches is true when every field b sets agrees with c.
+func (b block) matches(c change) bool {
+	return (b.action == "" || b.action == c.action) &&
+		(!b.addsPods || c.addsPods) &&
+		(b.source == "" || b.source == c.source) &&
+		(b.target == "" || b.target == c.target)
+}
+
+// blocksEverything is true when a block matches every change, such as a cooldown.
+func (g gates) blocksEverything() bool {
+	return slices.ContainsFunc(g, block.matchesAll)
+}
+
+// matchesAll is true when b sets no field, so it blocks every change.
+func (b block) matchesAll() bool {
+	return b.action == "" && !b.addsPods && b.source == "" && b.target == ""
+}
+
+// blockedReasons lists what is blocked right now, for the NoOp reason and a model's prompt;
+// a block on one node only limits some moves, so it isn't listed.
 func (g gates) blockedReasons() []string {
 	var reasons []string
-	if g.cooldown != "" {
-		reasons = append(reasons, g.cooldown)
-	}
-	for _, a := range slices.Sorted(maps.Keys(g.blockedActions)) {
-		reasons = append(reasons, fmt.Sprintf("%s: %s", a, g.blockedActions[a]))
-	}
-	if g.newPodsBlocked != "" {
-		reasons = append(reasons, "new pods: "+g.newPodsBlocked)
+	for _, b := range g {
+		switch {
+		case b.source != "" || b.target != "":
+			continue
+		case b.action != "":
+			reasons = append(reasons, fmt.Sprintf("%s: %s", b.action, b.reason))
+		case b.addsPods:
+			reasons = append(reasons, "new pods: "+b.reason)
+		default:
+			reasons = append(reasons, b.reason)
+		}
 	}
 	return reasons
 }

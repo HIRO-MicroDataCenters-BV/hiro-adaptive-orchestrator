@@ -71,10 +71,11 @@ func (a Assessment) Blocked() []string {
 	return a.gates.blockedReasons()
 }
 
-// AnyChangeAllowed is false only in a cooldown with no pod on a down node, when no model could change anything.
+// AnyChangeAllowed is false only when a gate blocks every change (a cooldown) and no pod is on a down node,
+// so no model could change anything.
 func (a Assessment) AnyChangeAllowed() bool {
 	_, stranded := firstPodOnDownNode(a.req, a.classes)
-	return a.gates.cooldown == "" || stranded
+	return !a.gates.blocksEverything() || stranded
 }
 
 // evacuateDownNode moves one pod off a dead node to the scorer's best healthy candidate.
