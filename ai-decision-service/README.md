@@ -144,6 +144,6 @@ curl localhost:8080/healthz
 ## Deploy
 
 - **Kind:** `deploy/scripts/deploy_full_stack_with_helm.sh`. The AI Decision Service is on by default (`USE_AI_DECISION_SERVICE=true`), with no model. To turn one on, pass its settings to the script; see [docs/decision-models.md](../docs/decision-models.md#2-switch-a-model).
-- **Helm:** `--set aiDecisionService.enable=true`. The chart points the operator's `DECISION_AGENT_URL` at it. Enable only one of `aiDecisionService` and `mockAgent`.
+- **Helm:** on by default (`aiDecisionService.enable`). The chart points the operator's `DECISION_AGENT_URL` at it. `mockAgent.enable=true` replaces it, for demos.
 - **Plain manifest:** `deploy/manifests/ai_decision_service.yaml`.
-- **Release:** `release.yml` pushes `ghcr.io/<repo>/ai-decision-service:<version>`. `deploy.yml` turns it on with the `AI_DECISION_SERVICE_ENABLE` repo variable.
+- **Release:** `release.yml` pushes `ghcr.io/<repo>/ai-decision-service:<version>`, the tag the chart uses by default. `deploy.yml` turns it off only when the `AI_DECISION_SERVICE_ENABLE` repo variable is `false`.

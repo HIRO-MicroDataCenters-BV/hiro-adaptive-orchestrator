@@ -222,6 +222,27 @@ placement_model_provider() {
     -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AI_DECISION_SERVICE_MODEL_PROVIDER")].value}' 2>/dev/null || true
 }
 
+# Empty when the rebalance model is off, so the rules decide.
+rebalance_model_provider() {
+  kubectl get deployment "$AI_DEPLOYMENT" -n "$NAMESPACE" \
+    -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER")].value}' 2>/dev/null || true
+}
+
+# expect_rebalance_decider <what> <decidedBy>: the rules without a rebalance model; with one, the model,
+# a fallback (a slow or failed model is designed behaviour) or the rules (nothing to ask it, e.g. a down node for Kev).
+expect_rebalance_decider() {
+  local provider
+  provider=$(rebalance_model_provider)
+  if [ -z "$provider" ]; then
+    expect_equal "$1: the service's rules decided" "$2" "rules"
+    return 0
+  fi
+  case "$2" in
+    model|fallback|rules) pass "$1: decidedBy $2, with the $provider model on" ;;
+    *) fail "$1: decidedBy is '$2', not model, fallback or rules, with the $provider model on" ;;
+  esac
+}
+
 show_ai_decision() {
   local line
   line=$(ai_decision_line "\"flow\":\"$1\"")
@@ -701,12 +722,12 @@ recover_killed_run() {
 # ─── Scenarios ─────────────────────────────────────────────────────────────
 
 scenario_healthy() {
-  narrate "Nothing is wrong, so the service should answer NoOp from its rules."
+  narrate "Nothing is wrong, so the service should answer NoOp: from its rules, or the model when one is set."
   pause
   disable_energy_awareness
   KEEP_COOLDOWN_CLEAR=true
   expect_entry "A healthy cluster gets NoOp from the periodic review" 60 NoOp NoOp NoChange PeriodicReview || return 0
-  expect_equal "The service's rules decided" "$(entry_field "$FOUND_ENTRY" 6)" "rules"
+  expect_rebalance_decider "NoOp" "$(entry_field "$FOUND_ENTRY" 6)"
   show_ai_decision rebalance
 }
 
@@ -828,7 +849,7 @@ moves_recorded() {
 }
 
 scenario_node_failure() {
-  local expected moved not_by_rules onto_failed
+  local expected moved decided_by onto_failed
   narrate "NodeFailure goes first: every pod moves off the down node, one per cycle, ignoring the shared cooldown."
   pause
   patch_rebalancing '{"cooldownSeconds":300}'
@@ -852,8 +873,9 @@ scenario_node_failure() {
   moved=$(enacted_node_failure_moves)
   expect_equal "One Move per pod" "$(printf '%s' "$moved" | grep -c . || true)" "$expected"
   if [ -n "$moved" ]; then
-    not_by_rules=$(printf '%s\n' "$moved" | awk -F'|' '$6!="rules"')
-    expect_equal "The service's rules decided every Move" "$not_by_rules" ""
+    for decided_by in $(printf '%s\n' "$moved" | awk -F'|' '{print ($6 == "" ? "none" : $6)}' | sort -u); do
+      expect_rebalance_decider "Move" "$decided_by"
+    done
     onto_failed=$(printf '%s\n' "$moved" | awk -F'|' -v n="$FAILED_NODE" '$10==n')
     expect_equal "No replacement landed on $FAILED_NODE" "$onto_failed" ""
     show_entry "$(printf '%s\n' "$moved" | awk 'NR==1')"
@@ -1156,6 +1178,8 @@ preflight() {
   esac
   provider=$(placement_model_provider)
   echo "  Placement model: ${provider:-off (the scorer decides)}"
+  provider=$(rebalance_model_provider)
+  echo "  Rebalance model: ${provider:-off (the rules decide)}"
 
   kubectl get orchestrationprofile "$PROFILE" >/dev/null 2>&1 || die "Profile $PROFILE not found. Run: kubectl apply -k config/samples/"
   kubectl get deployment "$APP" -n "$APP_NAMESPACE" >/dev/null 2>&1 || die "$APP not found. Run: kubectl apply -k config/samples/"

@@ -154,7 +154,7 @@ Set any of these before the script. All of them are listed at the top of
 | `DEPLOY_CERT_MANAGER` | `false` | cert-manager makes the webhook's certificate |
 | `DEPLOY_SAMPLES` | `true` | The sample apps and profiles |
 | `OTLP_ENDPOINT` | empty | Export traces, e.g. `alloy:4317` |
-| `USE_MOCK_AGENT` | `false` | The mock agent instead of the AI Decision Service; also set `USE_AI_DECISION_SERVICE=false` |
+| `USE_MOCK_AGENT` | `false` | The mock agent instead of the AI Decision Service, for demos |
 
 ### Next
 

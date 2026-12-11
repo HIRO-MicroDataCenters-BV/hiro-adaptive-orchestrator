@@ -1,4 +1,4 @@
-{{- if .Values.aiDecisionService.enable }}
+{{- if and .Values.aiDecisionService.enable (not .Values.mockAgent.enable) }}
 apiVersion: v1
 kind: Service
 metadata:

@@ -1,4 +1,4 @@
-{{- if .Values.aiDecisionService.enable }}
+{{- if and .Values.aiDecisionService.enable (not .Values.mockAgent.enable) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,7 +23,7 @@ spec:
         runAsNonRoot: true
       containers:
         - name: ai-decision-service
-          image: "{{ .Values.aiDecisionService.image.repository }}:{{ .Values.aiDecisionService.image.tag }}"
+          image: "{{ .Values.aiDecisionService.image.repository }}:{{ .Values.aiDecisionService.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
           imagePullPolicy: {{ .Values.aiDecisionService.image.pullPolicy }}
           env:
             - name: AI_DECISION_SERVICE_PORT

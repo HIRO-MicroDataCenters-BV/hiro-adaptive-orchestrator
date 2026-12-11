@@ -22,8 +22,8 @@ name: Deploy to Target Cluster
 #   WEBHOOK_TLS_MODE              helm | certManager | existingSecret (default: helm)
 #   PREREQ_METRICS_SERVER_ENABLE  Retired: the chart no longer bundles metrics-server or Prometheus.
 #   PREREQ_PROMETHEUS_ENABLE      Left true, the deploy stops instead of letting the upgrade remove them.
-#   MOCK_AGENT_ENABLE             true | false                    (default: false)
-#   AI_DECISION_SERVICE_ENABLE    true | false                    (default: false)
+#   MOCK_AGENT_ENABLE             true | false; replaces the AI Decision Service (default: false)
+#   AI_DECISION_SERVICE_ENABLE    true | false                    (default: true)
 #   HELM_EXTRA_VALUES             Catch-all extra --set/-f args, applied on every run
 #
 # ─── workflow_dispatch input ─────────────────────────────────────────────
@@ -156,7 +156,7 @@ jobs:
             --set mockAgent.enable=${{ vars.MOCK_AGENT_ENABLE || 'false' }} \
             --set aiDecisionService.image.repository=${AI_DECISION_SERVICE_IMAGE_REPO%%:*} \
             --set aiDecisionService.image.tag=${AI_DECISION_SERVICE_IMAGE_REPO##*:} \
-            --set aiDecisionService.enable=${{ vars.AI_DECISION_SERVICE_ENABLE || 'false' }} \
+            --set aiDecisionService.enable=${{ vars.AI_DECISION_SERVICE_ENABLE || 'true' }} \
             ${{ vars.HELM_EXTRA_VALUES }}
 
       - name: Show release status

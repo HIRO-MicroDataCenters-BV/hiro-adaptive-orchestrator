@@ -51,7 +51,7 @@ Makefile targets are just convenience wrappers.
 ## One install
 
 Everything the stack needs from itself is computed at render time, so
-operator, scheduler, webhook and mock agent go up together:
+operator, scheduler, webhook and decision agent go up together:
 
 - The scheduler plugin's PlacementServer URL defaults to the operator's own
   Service, whose name the chart derives from the release name
@@ -81,7 +81,8 @@ kubectl apply -k config/samples/   # optional demo apps + profiles, never Helm-o
 | Webhook serving certificate | `webhook.tls.mode` (`helm` default, `certManager`, `existingSecret`) | `helm` generates a self-signed CA + cert in-chart and keeps it across upgrades. `certManager` needs cert-manager installed beforehand. See [Webhook TLS](#webhook-tls). |
 | Scheduler plugin (standalone scheduler Deployment) | `scheduler.mode: plugin` | Pods opt in via `spec.schedulerName` — the webhook sets this automatically, or you can set it by hand without the webhook. |
 | Scheduler extender (patches the cluster's kube-scheduler) | `scheduler.mode: extender` | Affects every pod via the default scheduler. Privileged hook Jobs — see [Scheduler extender privileges](#scheduler-extender-privileges). |
-| Mock decision agent | `mockAgent.enable` | Demo/eval only. Real deployments point `DECISION_AGENT_URL` at their own agent instead. |
+| AI Decision Service | `aiDecisionService.enable` (default `true`) | The operator's decision agent. Code decides until a model is set ([decision models](../../../docs/decision-models.md)). Image tag defaults to `v<appVersion>`. |
+| Mock decision agent | `mockAgent.enable` | Demo/eval only; replaces the AI Decision Service when on. To use your own agent, turn both off and set `hiro-operator.config.DECISION_AGENT_URL`. |
 
 ## Values reference
 
@@ -250,6 +251,24 @@ scheduler and webhook. To move an existing release:
    `webhook-server-cert` keeps its name; if cert-manager owned it, delete it
    before the first upgrade in `helm` mode so the chart can create its own.
 4. `scheduler.plugin.placementServer.url` can be removed.
+
+## Migrating profiles to `triggerConditions` fields
+
+`spec.rebalancing.triggerConditions` was a list of names. It is now one true/false field per trigger:
+
+```yaml
+triggerConditions:    # before: [CPUThreshold, NodeFailure]
+  cpuThreshold: true
+  nodeFailure: true
+```
+
+Right after upgrading, apply every `OrchestrationProfile` again in the new form. Until the last
+old one is replaced, the operator can't list any profile, so none of them is reconciled. The old
+ones show a `[...]` list here:
+
+```bash
+kubectl get orchestrationprofiles -o custom-columns=NAME:.metadata.name,TRIGGERS:.spec.rebalancing.triggerConditions
+```
 
 ## Webhook requires the scheduler plugin
 

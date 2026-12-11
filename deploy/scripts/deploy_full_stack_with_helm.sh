@@ -30,11 +30,12 @@
 #                                    to call the PlacementServer over HTTP; no
 #                                    scheduler pod and no webhook.
 #                         none     — operator only.
-#   USE_MOCK_AGENT        Bundled mock decision agent         (default: false)
+#   USE_MOCK_AGENT        Bundled mock decision agent; true replaces the
+#                         AI Decision Service                 (default: false)
 #   USE_AI_DECISION_SERVICE
 #                         Bundled AI Decision Service         (default: true)
-#                         Set only one of the two to true; the chart points the
-#                         operator at it. Both false: an external agent at
+#                         The chart points the operator at the one deployed.
+#                         Both false: an external agent at
 #                         hiro-operator.config.DECISION_AGENT_URL.
 #
 # ─── Models for the AI Decision Service ──────────────────────────────────────
@@ -137,6 +138,7 @@ AI_DS_PORT=${AI_DS_PORT:-8080}
 
 USE_MOCK_AGENT=${USE_MOCK_AGENT:-false}
 USE_AI_DECISION_SERVICE=${USE_AI_DECISION_SERVICE:-true}
+if [ "$USE_MOCK_AGENT" = "true" ]; then USE_AI_DECISION_SERVICE=false; fi # the mock replaces it, as in the chart
 DEPLOY_SAMPLES=${DEPLOY_SAMPLES:-true}
 DEPLOY_CERT_MANAGER=${DEPLOY_CERT_MANAGER:-false}
 DEPLOY_PROMETHEUS=${DEPLOY_PROMETHEUS:-false}
@@ -250,11 +252,6 @@ check_prerequisites() {
     command -v "$cmd" >/dev/null || { echo "ERROR: '$cmd' not found in PATH." >&2; exit 1; }
     echo "  [ok] $cmd -> $(command -v "$cmd")"
   done
-  # The chart fails on this too; checking here saves the image builds.
-  if [ "$USE_MOCK_AGENT" = "true" ] && [ "$USE_AI_DECISION_SERVICE" = "true" ]; then
-    echo "ERROR: set only one of USE_MOCK_AGENT and USE_AI_DECISION_SERVICE to true." >&2
-    exit 1
-  fi
 }
 
 # Same as deploy/scripts/deploy_operator.sh's generate_code_and_manifests(), minus

@@ -56,8 +56,8 @@ always matches what was deployed:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `SCHEDULER_MODE` | `plugin` | `plugin` (scheduler Deployment + webhook), `extender` (patches the cluster's own kube-scheduler), or `none` (operator only) |
-| `USE_MOCK_AGENT` | `false` | Deploy the bundled mock decision agent (needed by `demo/demo_rebalance_with_mock_agent.sh`) |
-| `USE_AI_DECISION_SERVICE` | `true` | Deploy the bundled AI Decision Service (needed by `demo/demo_rebalance_with_ai_decision_service.sh`). Set only one of the two agents to `true`; the chart points the operator at it. Both `false`: an external agent at `hiro-operator.config.DECISION_AGENT_URL` |
+| `USE_MOCK_AGENT` | `false` | Deploy the bundled mock decision agent (needed by `demo/demo_rebalance_with_mock_agent.sh`). `true` replaces the AI Decision Service |
+| `USE_AI_DECISION_SERVICE` | `true` | Deploy the bundled AI Decision Service (needed by `demo/demo_rebalance_with_ai_decision_service.sh`). The chart points the operator at the agent deployed. Both `false`: an external agent at `hiro-operator.config.DECISION_AGENT_URL` |
 | `DEPLOY_SAMPLES` | `true` | Apply the nginx + `OrchestrationProfile` samples from `config/samples/` with kubectl after Helm. `clean` deletes only the sample profiles, not the shared nginx apps |
 | `DEPLOY_CERT_MANAGER` | `false` | Install cert-manager as its own release, before the stack, and take the webhook's TLS certificate from it (plugin mode only) |
 | `DEPLOY_PROMETHEUS` | `false` | Install kube-prometheus-stack as its own release, before the stack, and turn on both ServiceMonitors, so the `hiro_*` metrics are scraped rather than just exposed. Leave `false` if the cluster already has a Prometheus operator |
@@ -75,7 +75,7 @@ DEPLOY_PROMETHEUS=true OTLP_ENDPOINT=alloy.observability.svc:4317 \
   deploy/scripts/deploy_full_stack_with_helm.sh deploy
 
 # the mock agent instead of the AI Decision Service, for the rebalance demo
-USE_MOCK_AGENT=true USE_AI_DECISION_SERVICE=false deploy/scripts/deploy_full_stack_with_helm.sh deploy
+USE_MOCK_AGENT=true deploy/scripts/deploy_full_stack_with_helm.sh deploy
 
 # extender instead of the scheduler plugin — no scheduler pod, no webhook
 SCHEDULER_MODE=extender deploy/scripts/deploy_full_stack_with_helm.sh deploy

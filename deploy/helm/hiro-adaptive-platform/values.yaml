@@ -259,8 +259,8 @@ observability:
 ## ╔═════════════════════════════════════════════════════════════════════╗
 ## ║  MOCK AGENT · demo decision agent                                   ║
 ## ╚═════════════════════════════════════════════════════════════════════╝
-## Mock decision agent — opt-in demo/eval only. Off by default; when on,
-## the operator is pointed at it automatically.
+## Mock decision agent — opt-in demo/eval only. Off by default; when on, it
+## replaces the AI Decision Service and the operator is pointed at it automatically.
 mockAgent:
   enable: false
   serviceName: mock-decision-agent
@@ -279,16 +279,17 @@ mockAgent:
 ## ╔═════════════════════════════════════════════════════════════════════╗
 ## ║  AI DECISION SERVICE · actual decision agent                        ║
 ## ╚═════════════════════════════════════════════════════════════════════╝
-## AI Decision Service — replaces the mock agent when enabled. Off by default.
-## The operator is pointed at it automatically.
+## AI Decision Service — the operator's decision agent, on by default and pointed at automatically.
+## Code decides until a model is set below. mockAgent.enable=true replaces it, for demos.
 
 aiDecisionService:
-  enable: false
+  enable: true
   serviceName: ai-decision-service
   port: 8080
   image:
     repository: ghcr.io/hiro-microdatacenters-bv/hiro-adaptive-orchestrator/ai-decision-service
-    tag: v0.1.0
+    # Empty means v<chart appVersion>, the image a release pushes with this chart.
+    tag: ""
     pullPolicy: IfNotPresent
   # API key for a hosted model, one per flow, read from an existing Secret; never put a key under `config`.
   # An empty name means no key, as for a model running in the cluster or on your machine.
