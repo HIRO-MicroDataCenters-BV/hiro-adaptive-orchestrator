@@ -129,8 +129,8 @@ deploy/scripts/deploy_full_stack_with_helm.sh deploy
 ```
 
 `DEPLOY_PROMETHEUS=true` gives rebalance each pod's usage history. Without it, Kev is asked only
-about moves. The address on Linux, API keys and timeouts are in
-[docs/decision-models.md](docs/decision-models.md#2-switch-a-model).
+about moves. Where to run Kev (your machine, a GPU server, Modal, a fine-tuned Kev), the address on Linux,
+API keys and timeouts are in [docs/decision-models.md](docs/decision-models.md#2-switch-a-model).
 
 **5. Clean up**
 

@@ -75,6 +75,16 @@ Placement asks the model once per pod, one pod at a time, so a model that takes 
 
 A model on your machine must listen on all interfaces, not only `localhost`.
 
+**Where to run Kev.** HIRO needs only Kev's URL, so run it wherever suits you, from a clone of [jaredpalmer/kev](https://github.com/jaredpalmer/kev). Its README lists the hardware each size needs. `PATH` and `NAME` stay `/v1/systemone` and `kev-latest`.
+
+| Where | Start it | `BASE_URL` | Good for |
+|---|---|---|---|
+| Your machine | `uv run --extra serve python -m kev.serve --run jaredpalmer/kev-4b --host 0.0.0.0 --port 8009` | `http://host.docker.internal:8009`, as in the table above | Trying it: on a Mac (MLX) it answers in about 0.5 s once warm |
+| Your own GPU server | The same command, on the server | `http://<server>:8009` | A real cluster; the decision data stays in your network |
+| Modal | `modal deploy kev_serve.py`, as in [Kev's guide](https://github.com/jaredpalmer/kev#deploy-your-own-endpoint) | `https://<workspace>--kev-api.modal.run`, with its key as the API key (below) | No GPU of your own. Requests leave your network, and the first call after idle waits about 35 s, so that one falls back to code |
+
+**A fine-tuned Kev** runs the same way, with `--run <its checkpoint>` (a folder or a Hugging Face repo). In HIRO only `BASE_URL` changes. To compare it with the released Kev, run both on two ports and switch the URL.
+
 **The API key**, only for a hosted model, always comes from a Kubernetes Secret, never from `aiDecisionService.config`:
 
 ```bash
