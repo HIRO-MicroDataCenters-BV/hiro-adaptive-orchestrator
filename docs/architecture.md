@@ -45,11 +45,12 @@ function-level call traces of both scheduling paths.
                    │ POST DecisionRequest / RebalanceContext
                    ▼
   ┌──────────────────────────────────────┐        ┌───────────────────────────┐
-  │  AI Decision Service :8080 (or Mock) │  POST  │  Kev (System One API)     │
-  │  ──────────────────────────────────  │───────▶│  optional, placement only │
-  │  placement: scorer → model → check   │        │  local Mac today          │
+  │  AI Decision Service :8080 (or Mock) │  POST  │  Model (optional)         │
+  │  ──────────────────────────────────  │───────▶│  Kev or any LLM, by URL   │
+  │  placement: scorer → model → check   │        │  hosted anywhere          │
   │     model off/slow/bad → scorer      │        └───────────────────────────┘
-  │  rebalance: gates → rules            │
+  │  rebalance: gates → model → check    │
+  │     model off/slow/bad → rules       │
   └──────────────────────────────────────┘
 ```
 
@@ -74,8 +75,8 @@ flowchart TB
         B["[B] default kube-scheduler<br/>extender, cluster-wide"]
     end
 
-    Agent["AI Decision Service :8080 (or Mock)<br/>─────────────────────<br/>placement: scorer → model → check<br/>model off/slow/bad → scorer<br/>rebalance: gates → rules"]
-    Kev["Kev (System One API)<br/>optional, placement only<br/>local Mac today"]
+    Agent["AI Decision Service :8080 (or Mock)<br/>─────────────────────<br/>placement: scorer → model → check<br/>model off/slow/bad → scorer<br/>rebalance: gates → model → check<br/>model off/slow/bad → rules"]
+    Model["Model (optional)<br/>Kev or any LLM, by URL<br/>hosted anywhere"]
 
     API -->|"watch OrchestrationProfile / EAO<br/>watch Deployments/StatefulSets/Jobs"| Reconciler
     API -->|"watch Pod/Node events<br/>+ periodic tick"| RE
@@ -84,7 +85,7 @@ flowchart TB
     B -->|"[B] → /extender/filter<br/>/extender/prioritize"| PS
     PS -->|"POST DecisionRequest"| Agent
     RE -->|"POST RebalanceContext"| Agent
-    Agent -->|"POST"| Kev
+    Agent -->|"POST"| Model
 ```
 
 The operator calls whatever `DECISION_AGENT_URL` points at: the AI Decision Service or the mock. For the service's scorer, model, answer checks and settings, see [ai-decision-service/README.md](../ai-decision-service/README.md). To replace the model or add one, see [decision-models.md](decision-models.md).
