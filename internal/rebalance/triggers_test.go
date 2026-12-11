@@ -47,6 +47,23 @@ func testAppRef() orchestrationv1alpha1.ApplicationReference {
 }
 
 func testProfileWithConditions(conditions ...orchestrationv1alpha1.TriggerCondition) *orchestrationv1alpha1.OrchestrationProfile {
+	var switchedOn orchestrationv1alpha1.TriggerConditions
+	for _, c := range conditions {
+		switch c {
+		case TriggerCPUThreshold:
+			switchedOn.CPUThreshold = true
+		case TriggerMemoryThreshold:
+			switchedOn.MemoryThreshold = true
+		case TriggerEnergyThreshold:
+			switchedOn.EnergyThreshold = true
+		case TriggerNodeFailure:
+			switchedOn.NodeFailure = true
+		case TriggerPeriodicReview:
+			switchedOn.PeriodicReview = true
+		default:
+			panic("testProfileWithConditions: no field for trigger " + string(c))
+		}
+	}
 	return &orchestrationv1alpha1.OrchestrationProfile{
 		ObjectMeta: metav1.ObjectMeta{Name: "profile-a"},
 		Spec: orchestrationv1alpha1.OrchestrationProfileSpec{
@@ -54,7 +71,7 @@ func testProfileWithConditions(conditions ...orchestrationv1alpha1.TriggerCondit
 			Placement:      orchestrationv1alpha1.PlacementSpec{Strategy: "Balanced"},
 			Rebalancing: orchestrationv1alpha1.RebalancingSpec{
 				Enabled:           true,
-				TriggerConditions: conditions,
+				TriggerConditions: switchedOn,
 			},
 		},
 	}

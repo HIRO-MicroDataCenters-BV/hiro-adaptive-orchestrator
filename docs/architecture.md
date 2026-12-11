@@ -340,14 +340,17 @@ spec:
   rebalancing:
     enabled: true
     cooldownSeconds: 300
-    triggerConditions:
-      - "EnergyThreshold"     # EnergyThreshold | CPUThreshold | MemoryThreshold
-                              # | NodeFailure | PeriodicReview
+    triggerConditions:        # each trigger is switched on with true; one left out is off
+      cpuThreshold: false
+      memoryThreshold: false
+      energyThreshold: true
+      nodeFailure: false
+      periodicReview: false
     replicasExternallyManaged: false   # true: an HPA/KEDA/GitOps owns replicas — never changed
     resourcesExternallyManaged: false  # true: a VPA or similar owns CPU/memory — never changed
 ```
 
-`kind`, `strategy`, and `triggerConditions` are CRD-enforced enums — an unsupported value is rejected by the API server at `kubectl apply`/`helm upgrade` time, not accepted and surfaced later as `status.Error`.
+`kind` and `strategy` are CRD-enforced enums — an unsupported value is rejected by the API server at `kubectl apply`/`helm upgrade` time, not accepted and surfaced later as `status.Error`. `triggerConditions` has one true/false field per supported trigger, so `kubectl explain orchestrationprofile.spec.rebalancing.triggerConditions` lists them all.
 
 For pods to be handled by the HIRO scheduler plugin, add to the pod template:
 

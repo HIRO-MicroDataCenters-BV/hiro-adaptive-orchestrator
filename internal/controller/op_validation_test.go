@@ -167,8 +167,7 @@ var _ = Describe("Profile Validation", func() {
 		It("skips all rebalancing checks when rebalancing is disabled", func() {
 			p := validProfileFixture()
 			p.Spec.Rebalancing.Enabled = false
-			p.Spec.Rebalancing.CooldownSeconds = -99                                                        // would be invalid if enabled
-			p.Spec.Rebalancing.TriggerConditions = []orchestrationv1alpha1.TriggerCondition{"BadCondition"} // would be invalid if enabled
+			p.Spec.Rebalancing.CooldownSeconds = -99 // would be invalid if enabled
 			Expect(r.validateProfile(p)).To(BeEmpty())
 		})
 
@@ -187,29 +186,5 @@ var _ = Describe("Profile Validation", func() {
 			p.Spec.Rebalancing.CooldownSeconds = 0
 			Expect(r.validateProfile(p)).To(BeEmpty())
 		})
-
-		It("rejects an unsupported trigger condition when rebalancing is enabled", func() {
-			p := validProfileFixture()
-			p.Spec.Rebalancing.Enabled = true
-			p.Spec.Rebalancing.TriggerConditions = []orchestrationv1alpha1.TriggerCondition{"CPUThreshold", "InvalidCondition"}
-			errs := r.validateProfile(p)
-			Expect(errs).NotTo(BeEmpty())
-			// The invalid entry is at index 1
-			Expect(errs[0].Field).To(ContainSubstring("triggerConditions[1]"))
-		})
-
-		DescribeTable("accepts all valid trigger conditions",
-			func(condition orchestrationv1alpha1.TriggerCondition) {
-				p := validProfileFixture()
-				p.Spec.Rebalancing.Enabled = true
-				p.Spec.Rebalancing.TriggerConditions = []orchestrationv1alpha1.TriggerCondition{condition}
-				Expect(r.validateProfile(p)).To(BeEmpty())
-			},
-			Entry("CPUThreshold", orchestrationv1alpha1.TriggerConditionCPUThreshold),
-			Entry("MemoryThreshold", orchestrationv1alpha1.TriggerConditionMemoryThreshold),
-			Entry("EnergyThreshold", orchestrationv1alpha1.TriggerConditionEnergyThreshold),
-			Entry("NodeFailure", orchestrationv1alpha1.TriggerConditionNodeFailure),
-			Entry("PeriodicReview", orchestrationv1alpha1.TriggerConditionPeriodicReview),
-		)
 	})
 })

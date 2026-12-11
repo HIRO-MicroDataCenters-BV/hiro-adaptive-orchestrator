@@ -151,15 +151,5 @@ func validateRebalancing(
 		))
 	}
 
-	for i, condition := range spec.Rebalancing.TriggerConditions {
-		if !validTriggerConditions[condition] {
-			errs = append(errs, field.NotSupported(
-				rebalancingPath.Child("triggerConditions").Index(i),
-				condition,
-				utils.KeysOf(validTriggerConditions),
-			))
-		}
-	}
-
 	return errs
 }

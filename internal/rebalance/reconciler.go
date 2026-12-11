@@ -19,7 +19,6 @@ package rebalance
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -409,7 +408,7 @@ func (r *Reconciler) nodeFailureDue(
 ) (due bool, result TriggerResult, retryIn time.Duration, err error) {
 	rebalancing := profile.Spec.Rebalancing
 	// Dry-run writes no history, so it can't tell its own tries apart; it keeps the shared cooldown.
-	if rebalancing.DryRun || !slices.Contains(rebalancing.TriggerConditions, TriggerNodeFailure) {
+	if rebalancing.DryRun || !rebalancing.TriggerConditions.NodeFailure {
 		return false, TriggerResult{}, 0, nil
 	}
 	pods, err := utils.FindPodsForApplication(ctx, r.Client, profile.Spec.ApplicationRef)

@@ -64,7 +64,7 @@ type PlacementSpec struct {
 	Awareness Awareness         `json:"awareness,omitempty"`
 }
 
-// TriggerCondition enumerates the supported rebalancing trigger conditions.
+// TriggerCondition names a rebalancing trigger, as status, history and the decision request show it.
 // +kubebuilder:validation:Enum=CPUThreshold;MemoryThreshold;EnergyThreshold;NodeFailure;PeriodicReview
 type TriggerCondition string
 
@@ -76,12 +76,61 @@ const (
 	TriggerConditionPeriodicReview  TriggerCondition = "PeriodicReview"
 )
 
+// TriggerConditions switches each rebalancing trigger on or off; a field left out is off.
+type TriggerConditions struct {
+	// cpuThreshold reviews the app when a node running its pods is over the CPU pressure threshold.
+	// +optional
+	CPUThreshold bool `json:"cpuThreshold,omitempty"`
+
+	// memoryThreshold reviews the app when a node running its pods is over the memory pressure threshold.
+	// +optional
+	MemoryThreshold bool `json:"memoryThreshold,omitempty"`
+
+	// energyThreshold reviews the app while its EAO holds it, and retries a held pod once energy is there.
+	// Needs placement.awareness.energy.
+	// +optional
+	EnergyThreshold bool `json:"energyThreshold,omitempty"`
+
+	// nodeFailure reviews the app when a node running its pods is not Ready, so its pods move off it.
+	// +optional
+	NodeFailure bool `json:"nodeFailure,omitempty"`
+
+	// periodicReview reviews the app on every periodic tick, even when nothing else fired.
+	// +optional
+	PeriodicReview bool `json:"periodicReview,omitempty"`
+}
+
+// Enabled lists the triggers switched on, by name; it is the one place a field maps to its TriggerCondition.
+func (t TriggerConditions) Enabled() []TriggerCondition {
+	fields := []struct {
+		on        bool
+		condition TriggerCondition
+	}{
+		{t.CPUThreshold, TriggerConditionCPUThreshold},
+		{t.MemoryThreshold, TriggerConditionMemoryThreshold},
+		{t.EnergyThreshold, TriggerConditionEnergyThreshold},
+		{t.NodeFailure, TriggerConditionNodeFailure},
+		{t.PeriodicReview, TriggerConditionPeriodicReview},
+	}
+	var enabled []TriggerCondition
+	for _, f := range fields {
+		if f.on {
+			enabled = append(enabled, f.condition)
+		}
+	}
+	return enabled
+}
+
 // Rebalancing Spec
 type RebalancingSpec struct {
-	Enabled           bool               `json:"enabled"`
-	TriggerConditions []TriggerCondition `json:"triggerConditions,omitempty"`
-	CooldownSeconds   int                `json:"cooldownSeconds,omitempty"`
-	DryRun            bool               `json:"dryRun,omitempty"`
+	Enabled bool `json:"enabled"`
+
+	// triggerConditions switches each trigger on with true; every supported trigger is a field here.
+	// +optional
+	TriggerConditions TriggerConditions `json:"triggerConditions,omitempty"`
+
+	CooldownSeconds int  `json:"cooldownSeconds,omitempty"`
+	DryRun          bool `json:"dryRun,omitempty"`
 
 	// escalationThreshold is how many consecutive Failed/Deferred decision
 	// cycles this workload may have before the rebalance loop escalates and

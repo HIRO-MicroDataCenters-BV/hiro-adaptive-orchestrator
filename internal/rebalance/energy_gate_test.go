@@ -37,7 +37,7 @@ func testEnergyAwareProfile() *orchestrationv1alpha1.OrchestrationProfile {
 // testEnergyTriggerProfile declares EnergyThreshold on an energy-aware profile, as that trigger needs.
 func testEnergyTriggerProfile() *orchestrationv1alpha1.OrchestrationProfile {
 	p := testEnergyAwareProfile()
-	p.Spec.Rebalancing.TriggerConditions = []orchestrationv1alpha1.TriggerCondition{TriggerEnergyThreshold}
+	p.Spec.Rebalancing.TriggerConditions = orchestrationv1alpha1.TriggerConditions{EnergyThreshold: true}
 	return p
 }
 

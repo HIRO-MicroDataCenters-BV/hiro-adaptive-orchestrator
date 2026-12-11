@@ -25,6 +25,5 @@ spec:
   # rebalancing:
   #   enabled: true
   #   cooldownSeconds: 300
-  #   # EnergyThreshold/CPUThreshold/MemoryThreshold/NodeFailure/PeriodicReview
   #   triggerConditions:
-  #     - "EnergyThreshold"
+  #     energyThreshold: true

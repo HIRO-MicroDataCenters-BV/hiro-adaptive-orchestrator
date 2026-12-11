@@ -292,8 +292,9 @@ func buildAOProfileContext(
 	profile *orchestrationv1alpha1.OrchestrationProfile,
 	pod *corev1.Pod,
 ) *AOProfileContext {
-	triggerConditions := make([]string, len(profile.Spec.Rebalancing.TriggerConditions))
-	for i, c := range profile.Spec.Rebalancing.TriggerConditions {
+	enabled := profile.Spec.Rebalancing.TriggerConditions.Enabled()
+	triggerConditions := make([]string, len(enabled))
+	for i, c := range enabled {
 		triggerConditions[i] = string(c)
 	}
 

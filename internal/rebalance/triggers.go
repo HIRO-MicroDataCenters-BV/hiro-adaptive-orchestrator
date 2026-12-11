@@ -59,9 +59,8 @@ var triggers = []struct {
 	{TriggerPeriodicReview, (*TriggerEvaluator).evaluatePeriodicReview},   // always fires, so it must be last
 }
 
-// ActionRetryPendingSchedule is NOT a trigger condition — it never appears
-// in spec.rebalancing.triggerConditions and is never validated against
-// validTriggerConditions. It's an internal action, produced only by
+// ActionRetryPendingSchedule is NOT a trigger condition — it has no field
+// in spec.rebalancing.triggerConditions. It's an internal action, produced only by
 // evaluateEnergyThreshold's pending-pod case, and consumed only via
 // TriggerResult.BypassAction: delete a Pending, unscheduled pod so its
 // owning controller creates a replacement, forcing an immediate fresh
@@ -149,8 +148,9 @@ func (e *TriggerEvaluator) Evaluate(
 		return false, TriggerResult{}, fmt.Errorf("finding pods for trigger evaluation: %w", err)
 	}
 
+	enabled := profile.Spec.Rebalancing.TriggerConditions.Enabled()
 	for _, t := range triggers {
-		if !slices.Contains(profile.Spec.Rebalancing.TriggerConditions, t.condition) {
+		if !slices.Contains(enabled, t.condition) {
 			continue // not switched on by this profile
 		}
 		ok, result := t.evaluate(e, ctx, profile, pods)

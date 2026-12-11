@@ -25,13 +25,13 @@ spec:
   rebalancing:
     enabled: true
     cooldownSeconds: 300
-    # EnergyThreshold/CPUThreshold/MemoryThreshold/NodeFailure/PeriodicReview
+    # Switch each trigger on with true; kubectl explain orchestrationprofile.spec.rebalancing.triggerConditions
     triggerConditions:
-      - "CPUThreshold"
-      - "MemoryThreshold"
-      - "EnergyThreshold"
-      - "NodeFailure"
-      - "PeriodicReview"
+      cpuThreshold: true
+      memoryThreshold: true
+      energyThreshold: true
+      nodeFailure: true
+      periodicReview: true
     # true = an HPA/KEDA/GitOps (replicas) or a VPA (CPU/memory) owns it; never changed
     replicasExternallyManaged: false
     resourcesExternallyManaged: false

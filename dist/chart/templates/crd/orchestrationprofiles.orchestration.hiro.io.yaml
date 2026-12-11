@@ -128,17 +128,31 @@ spec:
                       this operator owns container CPU/memory; they are never changed.
                     type: boolean
                   triggerConditions:
-                    items:
-                      description: TriggerCondition enumerates the supported rebalancing
-                        trigger conditions.
-                      enum:
-                      - CPUThreshold
-                      - MemoryThreshold
-                      - EnergyThreshold
-                      - NodeFailure
-                      - PeriodicReview
-                      type: string
-                    type: array
+                    description: triggerConditions switches each trigger on with true;
+                      every supported trigger is a field here.
+                    properties:
+                      cpuThreshold:
+                        description: cpuThreshold reviews the app when a node running
+                          its pods is over the CPU pressure threshold.
+                        type: boolean
+                      energyThreshold:
+                        description: |-
+                          energyThreshold reviews the app while its EAO holds it, and retries a held pod once energy is there.
+                          Needs placement.awareness.energy.
+                        type: boolean
+                      memoryThreshold:
+                        description: memoryThreshold reviews the app when a node running
+                          its pods is over the memory pressure threshold.
+                        type: boolean
+                      nodeFailure:
+                        description: nodeFailure reviews the app when a node running
+                          its pods is not Ready, so its pods move off it.
+                        type: boolean
+                      periodicReview:
+                        description: periodicReview reviews the app on every periodic
+                          tick, even when nothing else fired.
+                        type: boolean
+                    type: object
                 required:
                 - enabled
                 type: object

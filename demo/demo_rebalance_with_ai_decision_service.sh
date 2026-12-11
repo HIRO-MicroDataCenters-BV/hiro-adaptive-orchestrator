@@ -1161,12 +1161,9 @@ preflight() {
   kubectl get deployment "$APP" -n "$APP_NAMESPACE" >/dev/null 2>&1 || die "$APP not found. Run: kubectl apply -k config/samples/"
   kubectl get energyawareorchestration "$EAO" -n "$APP_NAMESPACE" >/dev/null 2>&1 || die "EAO $EAO not found in $APP_NAMESPACE."
 
-  triggers=$(kubectl get orchestrationprofile "$PROFILE" -o jsonpath='{.spec.rebalancing.triggerConditions}')
-  for trigger in EnergyThreshold NodeFailure PeriodicReview; do
-    case "$triggers" in
-      *"$trigger"*) ;;
-      *) die "$PROFILE must declare $trigger; it has $triggers. Run: kubectl apply -k config/samples/" ;;
-    esac
+  for trigger in energyThreshold nodeFailure periodicReview; do
+    [ "$(kubectl get orchestrationprofile "$PROFILE" -o jsonpath="{.spec.rebalancing.triggerConditions.$trigger}")" = "true" ] \
+      || die "$PROFILE must set triggerConditions.$trigger: true. Run: kubectl apply -k config/samples/"
   done
   [ "$(kubectl get orchestrationprofile "$PROFILE" -o jsonpath='{.spec.placement.awareness.energy}')" = "true" ] \
     || die "$PROFILE must set placement.awareness.energy: true. A killed run can leave it off: run $0 cleanup."
