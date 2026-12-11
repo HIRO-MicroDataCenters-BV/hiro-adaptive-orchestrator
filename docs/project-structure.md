@@ -40,7 +40,7 @@ internal/
                                        #   HostPriority, EnergyGateResult
   rebalance/                           # See internal/rebalance/README.md for full details
     reconciler.go                      # Detection stage — hybrid periodic + event-driven triggers
-    triggers.go                        # TriggerEvaluator — Energy/CPU/Memory/NodeFailure/PeriodicReview
+    triggers.go                        # TriggerEvaluator — one ordered list of triggers (see docs/add-a-rule.md)
     pressure.go                        # NodePressureEvaluator — CPU/Memory pressure via metrics-server
     writer.go                          # StateWriter — sole writer of status.rebalancingStatus
     state.go                           # Decision lifecycle state machine transition table
@@ -71,7 +71,7 @@ ai-decision-service/                   # Separate Go module (own go.mod); decide
     server_test.go                     # httptest-based unit tests
   scorer/
     config.go                          # Scorer defaults + Validate
-    scorer.go                          # Packed / Balanced / Spread node scoring (pure, deterministic)
+    scorer.go                          # Packed / Balanced / Spread node scoring, one map entry each (see docs/add-a-rule.md)
     scorer_test.go                     # Table tests + benchmark
   model/                               # Decision models, one adapter per API, not per model (see docs/decision-models.md)
     decider.go                         # Placement/RebalanceDecider interfaces + one factory per flow (provider → adapter)

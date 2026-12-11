@@ -163,6 +163,7 @@ Set any of these before the script. All of them are listed at the top of
   `make helm-platform-deploy`. Every other path is in [docs/deployment.md](docs/deployment.md).
 - **Metrics and traces:** [docs/instrumentation.md](docs/instrumentation.md).
 - **Models:** use, switch or add one in [docs/decision-models.md](docs/decision-models.md).
+- **Rules:** add a gate, a placement strategy or a trigger in [docs/add-a-rule.md](docs/add-a-rule.md).
 
 ---
 

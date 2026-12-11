@@ -5,7 +5,7 @@ The [AI Decision Service](../ai-decision-service/README.md) makes two decisions:
 - **Placement:** which node a new pod goes to.
 - **Rebalance:** whether to change a running app: move a pod, scale it, resize it, or leave it.
 
-For each one it can ask a **model**: Kev, an LLM or any other intelligence. Models are **off by default**, and then code decides: the scorer for placement, the rules for rebalance.
+For each one it can ask a **model**: Kev, an LLM or any other intelligence. Models are **off by default**, and then code decides: the scorer for placement, the rules for rebalance. To add a rule to that code instead, a gate, a strategy or a trigger, see [add-a-rule.md](add-a-rule.md).
 
 ## What changes for a new model
 
