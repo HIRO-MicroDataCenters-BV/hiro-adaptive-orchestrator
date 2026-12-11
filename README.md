@@ -60,92 +60,109 @@ graph LR
 
 ## 🚀 <u>Quick Start</u>
 
-Needs Go, Docker, kubectl, Helm, helmfile, and Kind on your machine — see [Prerequisites](#prerequisites)
-for versions. No Kubernetes cluster required up front; step 1 creates a local Kind one.
+Runs everything on a local Kind cluster that the script creates. You need Go, Docker, kubectl,
+Helm, helmfile and Kind ([versions](#prerequisites)). Images are built on your machine, so no
+registry is needed.
 
-**1. Deploy.** Installs the operator, webhook, scheduler, and AI Decision Service as one Helm release
-against a local Kind cluster — no registry or GHCR token needed, since images build locally and
-load straight into Kind:
+**1. Deploy**
 
 ```bash
 deploy/scripts/deploy_full_stack_with_helm.sh deploy
 ```
 
-**2. Verify.** The deploy health-checks the PlacementServer and prints the pods, then ends with
-copy-pasteable port-forward commands and access URLs — the PlacementServer, the AI Decision Service, and
-both `hiro_*` metrics endpoints, with a bearer token already granted so the `curl`s work as
-printed. To re-check the pods later:
+| You get | What it does |
+|---|---|
+| Operator | Watches the profiles, serves placement and runs rebalancing |
+| Scheduler and webhook | Ask the operator where each pod of a profiled app goes |
+| AI Decision Service | Decides placement and rebalance; code decides until you turn a model on (step 4) |
+| metrics-server | Live node and pod usage |
+| Samples | Three nginx apps in `default`, each with an `OrchestrationProfile` |
+
+The script ends by printing port-forward commands for the PlacementServer, the AI Decision Service
+and the metrics.
+
+**2. Check**
 
 ```bash
 kubectl -n hiro-adaptive-orchestrator-system get pods
 ```
 
-Metrics live on two endpoints, not one: the operator's on `:8443` and the scheduler plugin's on
-`:10259`, in separate processes with separate registries. What exists on each, how to turn
-scraping and tracing on, and how to read either one is in
-**[docs/instrumentation.md](docs/instrumentation.md)**.
-
-**3. Try it.** Apply a sample workload plus a profile that governs it, then watch the status fill in:
+**3. Try it.** Scale a sample app, then see its profile and each decision:
 
 ```bash
-kubectl apply -f config/samples/nginx_deployment_1.yaml \
-              -f config/samples/orchestrationprofile_1.yaml
-
-kubectl get orchestrationprofile orchestrationprofile-1 -o yaml
+kubectl scale deployment nginx-deployment-1 --replicas=3
+kubectl get orchestrationprofile orchestrationprofile-1 -o yaml    # status.status: Active
+kubectl logs -n hiro-adaptive-orchestrator-system deploy/ai-decision-service | grep '"msg":"Decision made"'
 ```
 
-`status.status` moves `NoPods → Pending → Active` as the pods come up; status transitions are also
-recorded as Kubernetes Events on the profile (`kubectl describe orchestrationprofile orchestrationprofile-1`).
+Each decision line has `decidedBy`: `scorer` (placement) or `rules` (rebalance) without a model,
+`model` with one.
 
-This is also what first exercises the scheduler plugin, so it's worth checking that the AI was
-actually consulted — if `hiro_scheduler_plugin_nodes_scored_count` stays at `0` after a pod is
-scheduled, the plugin never reached the PlacementServer and fell back to neutral scores silently.
+**4. Turn on a model (optional).** Each flow has its own settings: `AI_DECISION_SERVICE_MODEL_*`
+for placement and `AI_DECISION_SERVICE_REBALANCE_MODEL_*` for rebalance. A flow without them stays on code.
 
-**4. Clean up.** `clean` removes the Helm release and leaves the Kind cluster running, so a
-redeploy skips cluster creation. `destroy` deletes the cluster outright:
+| Model | `PROVIDER` | `BASE_URL` | `PATH` | `NAME` |
+|---|---|---|---|---|
+| None (default) | empty | | | |
+| Kev on your machine | `kev` | `http://host.docker.internal:8009` | `/v1/systemone` | `kev-latest` |
+| An OpenAI-style LLM: Ollama, vLLM, OpenAI… | `openai-compatible` | its address | `/v1/chat/completions` | your model |
+
+For example, Kev for both flows. Start Kev from a clone of [jaredpalmer/kev](https://github.com/jaredpalmer/kev):
 
 ```bash
-deploy/scripts/deploy_full_stack_with_helm.sh clean     # release only
-deploy/scripts/deploy_full_stack_with_helm.sh destroy   # the whole Kind cluster
+uv run --extra serve python -m kev.serve --run jaredpalmer/kev-4b --host 0.0.0.0 --port 8009
 ```
 
-### Beyond the defaults
-
-For a real cluster (not Kind), first install the prerequisites it doesn't already have, each as its
-own release, from [deploy/helm/prerequisites/helmfile.yaml](deploy/helm/prerequisites/helmfile.yaml)
-(`helmfile -f deploy/helm/prerequisites/helmfile.yaml -l name=<release> sync`). Then deploy the same
-umbrella chart at `deploy/helm/hiro-adaptive-platform` with `make helm-platform-deploy` instead of step 1.
-
-Every parameter has a sane default and can be overridden via environment variables:
+Then deploy with:
 
 ```bash
-KIND_CLUSTER_NAME=my-cluster deploy/scripts/deploy_full_stack_with_helm.sh deploy
-
-SCHEDULER_MODE=extender    deploy/scripts/deploy_full_stack_with_helm.sh deploy   # patch kube-scheduler instead
-DEPLOY_PROMETHEUS=true     deploy/scripts/deploy_full_stack_with_helm.sh deploy   # Prometheus as its own release, scraping hiro_*
-OTLP_ENDPOINT=alloy:4317   deploy/scripts/deploy_full_stack_with_helm.sh deploy   # export traces
-USE_MOCK_AGENT=true USE_AI_DECISION_SERVICE=false \
-                           deploy/scripts/deploy_full_stack_with_helm.sh deploy   # the mock agent instead of the AI Decision Service
-```
-
-Each of these drives both the Helm values and the script's closing summary, so what it prints
-always matches what was deployed.
-
-**Use a model.** Placement and rebalance are decided by code until you turn a model on. For
-example, Kev for placement, with Kev on your machine and Kind on Docker Desktop:
-
-```bash
+DEPLOY_PROMETHEUS=true \
 AI_DECISION_SERVICE_MODEL_PROVIDER=kev \
 AI_DECISION_SERVICE_MODEL_BASE_URL=http://host.docker.internal:8009 \
 AI_DECISION_SERVICE_MODEL_PATH=/v1/systemone \
 AI_DECISION_SERVICE_MODEL_NAME=kev-latest \
+AI_DECISION_SERVICE_REBALANCE_MODEL_PROVIDER=kev \
+AI_DECISION_SERVICE_REBALANCE_MODEL_BASE_URL=http://host.docker.internal:8009 \
+AI_DECISION_SERVICE_REBALANCE_MODEL_PATH=/v1/systemone \
+AI_DECISION_SERVICE_REBALANCE_MODEL_NAME=kev-latest \
 deploy/scripts/deploy_full_stack_with_helm.sh deploy
 ```
 
-The address for other setups, using an LLM instead, and what changes for a new model are in
-**[docs/decision-models.md](docs/decision-models.md#what-changes-for-a-new-model)**.
+`DEPLOY_PROMETHEUS=true` gives rebalance each pod's usage history. Without it, Kev is asked only
+about moves. The address on Linux, API keys and timeouts are in
+[docs/decision-models.md](docs/decision-models.md#2-switch-a-model).
 
-Every other deployment path — shell scripts, operator-only, scheduler-only, extender-only, mock agent, manual Kustomize, YAML bundle — plus the full environment-variable reference and phase-by-phase breakdown, is documented in **[docs/deployment.md](docs/deployment.md)**.
+**5. Clean up**
+
+```bash
+deploy/scripts/deploy_full_stack_with_helm.sh clean     # remove the release, keep the cluster
+deploy/scripts/deploy_full_stack_with_helm.sh destroy   # delete the Kind cluster
+```
+
+### Options
+
+Set any of these before the script. All of them are listed at the top of
+[the script](deploy/scripts/deploy_full_stack_with_helm.sh).
+
+| Env var | Default | What it does |
+|---|---|---|
+| `KIND_CLUSTER_NAME` | `hiro-platform-verify` | The Kind cluster to create or reuse |
+| `SCHEDULER_MODE` | `plugin` | `extender` patches kube-scheduler instead; `none` deploys the operator only |
+| `DEPLOY_PROMETHEUS` | `false` | Prometheus as its own release: usage history for rebalance, and the `hiro_*` metrics scraped |
+| `PROMETHEUS_URL` | empty | Your own Prometheus instead |
+| `DEPLOY_METRICS_SERVER` | `true` | metrics-server as its own release; set `false` if the cluster has one |
+| `DEPLOY_CERT_MANAGER` | `false` | cert-manager makes the webhook's certificate |
+| `DEPLOY_SAMPLES` | `true` | The sample apps and profiles |
+| `OTLP_ENDPOINT` | empty | Export traces, e.g. `alloy:4317` |
+| `USE_MOCK_AGENT` | `false` | The mock agent instead of the AI Decision Service; also set `USE_AI_DECISION_SERVICE=false` |
+
+### Next
+
+- **A real cluster:** install the prerequisites it lacks
+  (`helmfile -f deploy/helm/prerequisites/helmfile.yaml -l name=<release> sync`), then run
+  `make helm-platform-deploy`. Every other path is in [docs/deployment.md](docs/deployment.md).
+- **Metrics and traces:** [docs/instrumentation.md](docs/instrumentation.md).
+- **Models:** use, switch or add one in [docs/decision-models.md](docs/decision-models.md).
 
 ---
 
