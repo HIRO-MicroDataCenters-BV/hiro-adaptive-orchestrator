@@ -19,7 +19,6 @@ package rebalance
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,13 +45,18 @@ const (
 	TriggerPeriodicReview  = orchestrationv1alpha1.TriggerConditionPeriodicReview
 )
 
-// triggerPriority ranks the triggers Evaluate checks, 1 first; the profile only switches each one on.
-var triggerPriority = map[int]orchestrationv1alpha1.TriggerCondition{
-	1: TriggerNodeFailure,     // pods are down
-	2: TriggerEnergyThreshold, // a pod held by the energy gate can start
-	3: TriggerMemoryThreshold, // memory pressure: OOM kills, evictions
-	4: TriggerCPUThreshold,    // CPU pressure: throttling only
-	5: TriggerPeriodicReview,  // always matches, so it must be last
+// triggers are checked in this order and the first that fires wins; the profile only switches each one on.
+// A new trigger is one entry here, plus its value in the CRD.
+var triggers = []struct {
+	condition orchestrationv1alpha1.TriggerCondition
+	evaluate  func(e *TriggerEvaluator, ctx context.Context, profile *orchestrationv1alpha1.OrchestrationProfile,
+		pods []corev1.Pod) (bool, TriggerResult)
+}{
+	{TriggerNodeFailure, (*TriggerEvaluator).evaluateNodeFailure},         // pods are down
+	{TriggerEnergyThreshold, (*TriggerEvaluator).evaluateEnergyThreshold}, // a pod held by the energy gate can start
+	{TriggerMemoryThreshold, (*TriggerEvaluator).evaluateMemoryThreshold}, // memory pressure: OOM kills, evictions
+	{TriggerCPUThreshold, (*TriggerEvaluator).evaluateCPUThreshold},       // CPU pressure: throttling only
+	{TriggerPeriodicReview, (*TriggerEvaluator).evaluatePeriodicReview},   // always fires, so it must be last
 }
 
 // ActionRetryPendingSchedule is NOT a trigger condition — it never appears
@@ -133,7 +137,7 @@ func NewTriggerEvaluator(
 }
 
 // Evaluate checks every trigger condition declared on the profile, in
-// triggerPriority order (not the declared order), and returns the first one
+// the triggers list's order (not the declared order), and returns the first one
 // that currently matches. matched=false means none of the declared
 // conditions currently hold — not an error, just nothing to do this cycle.
 func (e *TriggerEvaluator) Evaluate(
@@ -145,42 +149,39 @@ func (e *TriggerEvaluator) Evaluate(
 		return false, TriggerResult{}, fmt.Errorf("finding pods for trigger evaluation: %w", err)
 	}
 
-	sortedTriggerPriority := slices.Sorted(maps.Keys(triggerPriority))
-	for _, rank := range sortedTriggerPriority {
-		cond := triggerPriority[rank]
-		if !slices.Contains(profile.Spec.Rebalancing.TriggerConditions, cond) {
+	for _, t := range triggers {
+		if !slices.Contains(profile.Spec.Rebalancing.TriggerConditions, t.condition) {
 			continue // not switched on by this profile
 		}
-		var (
-			ok     bool
-			r      string
-			bypass string
-			detail TriggerDetail
-		)
-
-		switch cond {
-		case TriggerEnergyThreshold:
-			ok, r, bypass = e.evaluateEnergyThreshold(ctx, profile, pods)
-		case TriggerCPUThreshold:
-			ok, r, detail = e.evaluateNodeResource(ctx, pods, cond, e.pressure.readCPU)
-		case TriggerMemoryThreshold:
-			ok, r, detail = e.evaluateNodeResource(ctx, pods, cond, e.pressure.readMemory)
-		case TriggerNodeFailure:
-			ok, r, detail = e.evaluateNodeFailure(ctx, pods)
-		case TriggerPeriodicReview:
-			ok, r = true, "periodic review due"
-		default:
-			continue // unrecognized condition - a condition missing from triggerPriority is never reached
-		}
+		ok, result := t.evaluate(e, ctx, profile, pods)
 
 		metrics.RebalanceTriggerEvaluationsTotal.
-			WithLabelValues(string(cond), strconv.FormatBool(ok)).Inc()
+			WithLabelValues(string(t.condition), strconv.FormatBool(ok)).Inc()
 
 		if ok {
-			return true, TriggerResult{Condition: cond, Reason: r, BypassAction: bypass, Detail: detail}, nil
+			result.Condition = t.condition
+			return true, result, nil
 		}
 	}
 	return false, TriggerResult{}, nil
+}
+
+// evaluateCPUThreshold fires when a node running one of the app's pods is over the CPU pressure threshold.
+func (e *TriggerEvaluator) evaluateCPUThreshold(ctx context.Context, _ *orchestrationv1alpha1.OrchestrationProfile,
+	pods []corev1.Pod) (bool, TriggerResult) {
+	return e.evaluateNodeResource(ctx, pods, TriggerCPUThreshold, e.pressure.readCPU)
+}
+
+// evaluateMemoryThreshold fires when a node running one of the app's pods is over the memory pressure threshold.
+func (e *TriggerEvaluator) evaluateMemoryThreshold(ctx context.Context, _ *orchestrationv1alpha1.OrchestrationProfile,
+	pods []corev1.Pod) (bool, TriggerResult) {
+	return e.evaluateNodeResource(ctx, pods, TriggerMemoryThreshold, e.pressure.readMemory)
+}
+
+// evaluatePeriodicReview always fires, so the app is reviewed on every tick nothing else fired on.
+func (e *TriggerEvaluator) evaluatePeriodicReview(context.Context, *orchestrationv1alpha1.OrchestrationProfile,
+	[]corev1.Pod) (bool, TriggerResult) {
+	return true, TriggerResult{Reason: "periodic review due"}
 }
 
 // evaluateNodeResource applies a per-node pressure check (CPU or Memory,
@@ -193,7 +194,7 @@ func (e *TriggerEvaluator) evaluateNodeResource(
 	pods []corev1.Pod,
 	cond orchestrationv1alpha1.TriggerCondition,
 	check func(ctx context.Context, nodeName string) (pressureReading, error),
-) (bool, string, TriggerDetail) {
+) (bool, TriggerResult) {
 	logger := logf.FromContext(ctx)
 
 	seen := map[string]bool{}
@@ -212,12 +213,12 @@ func (e *TriggerEvaluator) evaluateNodeResource(
 			continue
 		}
 		if reading.exceeded {
-			return true, reading.reason, TriggerDetail{
+			return true, TriggerResult{Reason: reading.reason, Detail: TriggerDetail{
 				Node: nodeName, Value: &reading.ratio, Threshold: &reading.threshold,
-			}
+			}}
 		}
 	}
-	return false, "", TriggerDetail{}
+	return false, TriggerResult{}
 }
 
 // failedNodes lists the nodes hosting the app's pods that report NotReady, in pod order.
@@ -251,13 +252,17 @@ func (e *TriggerEvaluator) failedNodes(ctx context.Context, pods []corev1.Pod) [
 
 // evaluateNodeFailure reports whether any node hosting one of the
 // profile's pods currently reports NotReady.
-func (e *TriggerEvaluator) evaluateNodeFailure(ctx context.Context, pods []corev1.Pod) (bool, string, TriggerDetail) {
+func (e *TriggerEvaluator) evaluateNodeFailure(ctx context.Context, _ *orchestrationv1alpha1.OrchestrationProfile,
+	pods []corev1.Pod) (bool, TriggerResult) {
 	failed := e.failedNodes(ctx, pods)
 	if len(failed) == 0 {
-		return false, "", TriggerDetail{}
+		return false, TriggerResult{}
 	}
 	f := failed[0]
-	return true, fmt.Sprintf("node %s is not Ready (pod %s)", f.node, f.pod), TriggerDetail{Node: f.node}
+	return true, TriggerResult{
+		Reason: fmt.Sprintf("node %s is not Ready (pod %s)", f.node, f.pod),
+		Detail: TriggerDetail{Node: f.node},
+	}
 }
 
 // evaluateEnergyThreshold finds the EnergyAwareOrchestration resource
@@ -272,20 +277,20 @@ func (e *TriggerEvaluator) evaluateNodeFailure(ctx context.Context, pods []corev
 //  3. Unknown (no decision, an EAO failure such as Waiting, an unmapped
 //     action) — not an energy signal; the gate lets pods through.
 //
-// Returns (matched, reason, bypassAction). bypassAction is
-// ActionRetryPendingSchedule for case 2 (no AI consultation needed) and
-// empty for case 1 (the normal Evaluating flow decides what to do about it).
+// The result's BypassAction is ActionRetryPendingSchedule for case 2 (no AI
+// consultation needed) and empty for case 1 (the normal Evaluating flow
+// decides what to do about it).
 func (e *TriggerEvaluator) evaluateEnergyThreshold(
 	ctx context.Context,
 	profile *orchestrationv1alpha1.OrchestrationProfile,
 	pods []corev1.Pod,
-) (bool, string, string) {
+) (bool, TriggerResult) {
 	logger := logf.FromContext(ctx)
 
 	// Same first check as CheckEnergyGate: with awareness off the gate holds nothing and the decider gets no EAO data.
 	if !profile.Spec.Placement.Awareness.Energy {
 		logger.V(1).Info("rebalance: energy awareness off, skipping EnergyThreshold check")
-		return false, "", ""
+		return false, TriggerResult{}
 	}
 
 	eao, err := utils.FindEAOForApp(ctx, e.client, e.eaoSettings.GVK, profile.Spec.ApplicationRef)
@@ -294,29 +299,32 @@ func (e *TriggerEvaluator) evaluateEnergyThreshold(
 		// internal/placement-server's DecisionContextBuilder.fetchEAOProfile.
 		metrics.RebalanceTriggerErrorsTotal.WithLabelValues(string(TriggerEnergyThreshold)).Inc()
 		logger.V(1).Info("rebalance: EAO unavailable, skipping EnergyThreshold check", "err", err)
-		return false, "", ""
+		return false, TriggerResult{}
 	}
 	if eao == nil {
-		return false, "", ""
+		return false, TriggerResult{}
 	}
 
 	eaoCtx := placementserver.NewEAOContext(eao, e.eaoSettings.VerdictConfig, time.Now())
 	switch eaoCtx.Verdict {
 	case placement.EAOVerdictHold:
-		return true, placementserver.HoldReason(eaoCtx), ""
+		return true, TriggerResult{Reason: placementserver.HoldReason(eaoCtx)}
 	case placement.EAOVerdictUnknown:
 		logger.V(1).Info("rebalance: EAO verdict unknown, skipping EnergyThreshold check", "eao", eao.GetName())
-		return false, "", ""
+		return false, TriggerResult{}
 	}
 
 	// RunNow; retry only now, so a pod held before the slot isn't retried early.
 	for i := range pods {
 		if heldByEnergyGate(&pods[i], e.minPendingPodAge) {
-			return true, "energy window reached — retrying a pod the energy gate held", ActionRetryPendingSchedule
+			return true, TriggerResult{
+				Reason:       "energy window reached — retrying a pod the energy gate held",
+				BypassAction: ActionRetryPendingSchedule,
+			}
 		}
 	}
 
-	return false, "", ""
+	return false, TriggerResult{}
 }
 
 // DefaultMinPendingPodAge backstops a tight delete/recreate loop: the retry isn't cooldown-gated.

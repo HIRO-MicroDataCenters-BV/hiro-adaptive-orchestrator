@@ -227,8 +227,8 @@ flowchart TD
     C5 -- no --> None(["no match this cycle"])
 ```
 
-`TriggerEvaluator.Evaluate` (in [`triggers.go`](triggers.go)) walks a fixed priority,
-`triggerPriority`: `NodeFailure`, `EnergyThreshold`, `MemoryThreshold`, `CPUThreshold`,
+`TriggerEvaluator.Evaluate` (in [`triggers.go`](triggers.go)) walks the `triggers` list in its
+fixed order: `NodeFailure`, `EnergyThreshold`, `MemoryThreshold`, `CPUThreshold`,
 `PeriodicReview`. It checks only the conditions the profile declares, and returns the **first**
 one that currently matches. The declared order doesn't matter, so `PeriodicReview`, which always
 matches, can never hide a real problem. If nothing matches, that's not an error — it's just

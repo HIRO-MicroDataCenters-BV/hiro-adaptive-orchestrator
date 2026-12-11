@@ -494,7 +494,7 @@ func TestTriggerEvaluator_FirstMatchWins(t *testing.T) {
 	}
 }
 
-// PeriodicReview declared first must not hide a real problem: triggerPriority decides the order, not the profile.
+// PeriodicReview declared first must not hide a real problem: the triggers list decides the order, not the profile.
 func TestTriggerEvaluator_PriorityBeatsDeclaredOrder(t *testing.T) {
 	profile := testProfileWithConditions(TriggerPeriodicReview, TriggerNodeFailure)
 	pod := testPod("app-a-1", "node-b", corev1.PodRunning)
