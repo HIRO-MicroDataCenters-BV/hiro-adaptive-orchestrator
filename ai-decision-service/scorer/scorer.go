@@ -185,9 +185,35 @@ func spreadScore(node placement.NodeStat, util map[string]float64, counts Spread
 	return score
 }
 
+// strategyInput is what a strategy scores one allowed candidate from; util already includes the pod.
+type strategyInput struct {
+	node   placement.NodeStat
+	util   map[string]float64
+	counts SpreadCounts
+	cfg    Config
+}
+
+// strategies scores a node per placement strategy; a new strategy is one entry here plus its value in the
+// CRD's strategy enum. An unknown strategy scores as Balanced.
+var strategies = map[string]func(strategyInput) float64{
+	string(orchestrationv1alpha1.PlacementStrategyPacked): func(in strategyInput) float64 {
+		return packedScore(in.util)
+	},
+	string(orchestrationv1alpha1.PlacementStrategyBalanced): func(in strategyInput) float64 {
+		return balancedScore(in.util, in.cfg)
+	},
+	string(orchestrationv1alpha1.PlacementStrategySpread): func(in strategyInput) float64 {
+		return spreadScore(in.node, in.util, in.counts, in.cfg)
+	},
+}
+
 // Score rates every candidate node 0–100 for the request's strategy; the reason names the best node.
 func Score(req placement.DecisionRequest, cfg Config) ([]placement.NodeScore, string) {
 	strategy := Strategy(req.AOProfile)
+	scoreNode, known := strategies[strategy]
+	if !known {
+		scoreNode = strategies[string(orchestrationv1alpha1.PlacementStrategyBalanced)]
+	}
 	pod := PodRequests(req.Pod)
 	resources := ScoredResources(req.AOProfile)
 	counts := CountAppPodsPerZone(req.NodeStats, cfg)
@@ -206,14 +232,7 @@ func Score(req placement.DecisionRequest, cfg Config) ([]placement.NodeScore, st
 		} else if !Allowed(util, strategy, cfg) {
 			score = 0
 		} else {
-			switch strategy {
-			case string(orchestrationv1alpha1.PlacementStrategyPacked):
-				score = packedScore(util)
-			case string(orchestrationv1alpha1.PlacementStrategySpread):
-				score = spreadScore(nodeStat, util, counts, cfg)
-			default:
-				score = balancedScore(util, cfg)
-			}
+			score = scoreNode(strategyInput{node: nodeStat, util: util, counts: counts, cfg: cfg})
 		}
 		nodeScores = append(nodeScores, placement.NodeScore{NodeName: nodeStat.Name, Score: score})
 		if bestNodeName == "" || score > bestNodeScore {
