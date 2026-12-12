@@ -141,12 +141,10 @@ mockAgent:
   resources: { ... }
 ```
 
-`serviceName` and `port` are both safely renameable — everything (Service,
-container port, the mock server's own listener) is templated from them.
-**Except**: if you rename `serviceName`/`port`, update
-`hiro-operator.config.DECISION_AGENT_URL` to match — that URL is a plain
-string in the values, not derived from these (Helm's `values.yaml` can't
-template itself, so there's no way to compute it automatically).
+`serviceName` and `port` are both safely renameable: the Service, the
+container port, the mock server's own listener and the operator's
+`DECISION_AGENT_URL` (`templates/operator/configmap.yaml`) are all templated
+from them.
 
 ### `webhook`
 

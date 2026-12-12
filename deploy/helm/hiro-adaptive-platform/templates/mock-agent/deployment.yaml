@@ -1,14 +1,8 @@
 {{- if .Values.mockAgent.enable }}
 # Default name/port (mock-decision-agent:8080, no release prefix) match
-# deploy/manifests/mock_decision_agent.yaml exactly, and let values.yaml's
-# hiro-operator.manager.env DECISION_AGENT_URL default statically to
-# http://mock-decision-agent:8080 without needing any templating (Helm
-# values.yaml can't template itself — see that comment for the fuller
-# reason). If you override mockAgent.serviceName/.port, update that
-# DECISION_AGENT_URL entry to match — nothing here can do that for you.
-# mockAgent.port itself IS safe to change on its own (unlike serviceName,
-# it isn't baked into that URL by name) — the container's actual listener
-# is templated from it too, see templates/mock-agent/configmap.yaml.
+# deploy/manifests/mock_decision_agent.yaml exactly. Both are safe to change:
+# the listener (templates/mock-agent/configmap.yaml) and the operator's
+# DECISION_AGENT_URL (templates/operator/configmap.yaml) are templated from them.
 # Trade-off of the default name: installing this chart twice in the same
 # namespace with mockAgent.enable=true on both would collide on it — an
 # edge case accepted for a demo/eval-only feature, matching the original
