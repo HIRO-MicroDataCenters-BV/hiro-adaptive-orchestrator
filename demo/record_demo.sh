@@ -36,6 +36,8 @@ POD_SELECTOR=${POD_SELECTOR:-app in (nginx-1,nginx-2)}
 AI_DEPLOYMENT=${AI_DEPLOYMENT:-ai-decision-service}
 LEAD_SECONDS=${LEAD_SECONDS:-3}
 HOLD_SECONDS=${HOLD_SECONDS:-15}
+# Panes show only what happens after they open, so an earlier scenario's lines never mix in.
+START=$(date -u +%FT%TZ)
 
 # The pane's width, so long lines wrap at a space, at any terminal size.
 pane_width() {
@@ -59,10 +61,10 @@ every_3s() {
   done
 }
 
-# Per profile: its state, then its newest decisions (trigger, decision, who decided, outcome, why).
+# Per profile: its state, then its decisions since the pane opened (trigger, decision, who decided, outcome, why).
 status_pane() {
   local profile
-  echo "OrchestrationProfile status   $(date -u +%T) UTC"
+  echo "OrchestrationProfile status   $(date -u +%T) UTC   decisions since ${START:11:8}"
   for profile in $PROFILES; do
     echo
     echo "\$ kubectl get orchestrationprofile $profile   (.status.rebalancingStatus)"
@@ -70,7 +72,8 @@ status_pane() {
       -o jsonpath='app {.spec.applicationRef.name}   state {.status.rebalancingStatus.state}{"\n"}'
     {
       printf 'AT\tTRIGGER\tDECISION\tBY\tOUTCOME\tTIMES\tWHY\n'
-      kubectl get orchestrationprofile "$profile" -o jsonpath='{range .status.rebalancingStatus.history[*]}{.at}{"\t"}{.trigger}{"\t"}{.action}{"\t"}{.decidedBy}{"\t"}{.outcome}{"\t"}{.count}{"\t"}{.message}{"\n"}{end}' | head -4
+      kubectl get orchestrationprofile "$profile" -o jsonpath='{range .status.rebalancingStatus.history[*]}{.at}{"\t"}{.trigger}{"\t"}{.action}{"\t"}{.decidedBy}{"\t"}{.outcome}{"\t"}{.count}{"\t"}{.message}{"\n"}{end}' \
+        | awk -F'\t' -v start="$START" '$1 >= start' | head -4
     } | sed -E 's/[0-9-]{10}T([0-9:]{8})Z/\1/g' \
       | awk -F'\t' -v OFS='\t' '{ for (i = 1; i <= NF; i++) if ($i == "") $i = "-"; print }' | column -t -s $'\t'
   done
@@ -83,15 +86,25 @@ pods_pane() {
   kubectl get pods -n "$APP_NAMESPACE" -l "$POD_SELECTOR" -o custom-columns='POD:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName,CPU:.spec.containers[0].resources.requests.cpu,MEMORY:.spec.containers[0].resources.limits.memory,RESTARTS:.status.containerStatuses[0].restartCount'
 }
 
-# One line per answer. When the service goes down the log stops: say so, then follow the new pod.
+# subject_of <requestId> <flow>: placement's requestId is the pod's UID; rebalance's is the cycle's decisionId in a profile's status.
+subject_of() {
+  if [ "$2" = placement ]; then
+    kubectl get pods -A -o jsonpath="{.items[?(@.metadata.uid==\"$1\")].metadata.name}" 2>/dev/null || true
+  else
+    kubectl get orchestrationprofile -A \
+      -o jsonpath="{.items[?(@.status.rebalancingStatus.decisionId==\"$1\")].spec.applicationRef.name}" 2>/dev/null || true
+  fi
+}
+
+# One line per answer, with the pod or app it's about. When the service goes down the log stops: say so, then follow the new pod.
 decisions_pane() {
-  local width since=--since=10m
+  local width
   width=$(pane_width)
-  echo "AI Decision Service answers (UTC)"
+  echo "AI Decision Service answers (UTC)   since ${START:11:8}"
   echo "\$ kubectl logs -f deployment/$AI_DEPLOYMENT -n $NAMESPACE | grep 'Decision made'" | colorize
   echo
   while true; do
-    kubectl logs -f "deployment/$AI_DEPLOYMENT" -n "$NAMESPACE" "$since" 2>/dev/null \
+    kubectl logs -f "deployment/$AI_DEPLOYMENT" -n "$NAMESPACE" --tail=0 2>/dev/null \
       | grep --line-buffered '"msg":"Decision made"' \
       | jq -r --unbuffered '
           .response as $r
@@ -102,11 +115,12 @@ decisions_pane() {
                + (if $r.targetCpu then " cpu \($r.targetCpu)" else "" end)
                + (if $r.targetMemory then " memory \($r.targetMemory)" else "" end)
              end) as $what
-          | "\(.time[11:19]) \(.flow) by \(.decidedBy): \($what). \($r.reason // "")"' \
-      | colorize | fold -s -w "$width" || true
+          | [.requestId, .flow, .time[11:19], "by \(.decidedBy): \($what). \($r.reason // "")"] | @tsv' \
+      | while IFS=$'\t' read -r id flow at text; do
+          echo "$at $flow $(subject_of "$id" "$flow") $text"
+        done | colorize | fold -s -w "$width" || true
     echo "$(date -u +%T) AI Decision Service: no running pod" | colorize
     until kubectl logs "deployment/$AI_DEPLOYMENT" -n "$NAMESPACE" --tail=0 >/dev/null 2>&1; do sleep 3; done
-    since=--tail=0
   done
 }
 
@@ -114,7 +128,11 @@ decisions_pane() {
 open_panes() {
   local runner right
   command -v tmux >/dev/null || { echo "tmux not found. Install it: brew install tmux" >&2; exit 1; }
-  tmux kill-session -t "$SESSION" 2>/dev/null || true
+  # Refuses instead of closing it: an open session may be a recording in progress.
+  if tmux has-session -t "$SESSION" 2>/dev/null; then
+    echo "A demo is already running in tmux session $SESSION. Close it first: tmux kill-session -t $SESSION" >&2
+    exit 1
+  fi
   runner=$(tmux new-session -d -s "$SESSION" -x "$(tput cols)" -y "$(tput lines)" -P -F '#{pane_id}' \
     "sleep $LEAD_SECONDS; '$DEMO' --auto $*; sleep $HOLD_SECONDS; tmux kill-session -t $SESSION")
   tmux set-option -w -t "$SESSION" pane-border-status top >/dev/null
