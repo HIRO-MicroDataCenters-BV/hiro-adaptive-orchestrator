@@ -4,8 +4,28 @@
 # Rebalance scenarios against the real AI Decision Service. It can't be steered like the mock: it decides
 # from facts, so each scenario creates the real condition, then checks what the service and the operator did.
 #
-# The service's rules answer only Move (off a down node) or NoOp; AdjustResources comes from a rebalance model (Kev),
-# shown by oom. AdjustReplicas, Reject, Defer and an AI-chosen Escalate still need demo/demo_rebalance_with_mock_agent.sh.
+# Coverage: "done" is in this script, "next" is planned. The service's rules answer only Move or NoOp; the rest is Kev.
+#    #  scenario                profile  state  shows
+#    1  healthy                 1        done   Kev: NoOp
+#    2  placement               1        done   Kev picks the node for a new pod
+#    3  energy-hold             2        done   window closed: NoOp, the new pod waits
+#    4  retry                   2        done   window opens: the held pod is retried
+#    5  stuck-pod               1        done   a pod too big for any node is left alone
+#    6  node-failure            1        done   pods move off a down node
+#    7  node-failure-hold       2        done   window closed: Move refused, then done
+#    8  node-failure-no-target  1        done   no node free: NoOp, then Move
+#    9  node-failure-pdb        1        done   PDB blocks: Deferred, then Move
+#   10  dry-run                 1        done   Move reported, nothing evicted
+#   11  gates                   1        done   NoOp lists what is blocked
+#   12  escalate                1        done   service down: Failed, Escalated, recovery
+#   13  autoscaler-hint         1        done   an HPA or VPA is flagged
+#   14  oom                     1        done   Kev: AdjustResources, more memory
+#   15  busy                    1        next   Kev: AdjustReplicas up, a CPU loop gets more pods
+#   16  idle                    1        next   Kev: AdjustReplicas down, 3 idle pods get fewer
+#   17  model-down              1        next   Kev stopped by hand: the rules answer (fallback)
+#   18  escalate, part 2        1        next   service down: a new pod still schedules
+# Later: cpu-peak (more cpu), balance (Kev spreads the app), busy-node (a move off a node above 90%).
+# Reject, Defer and an AI-chosen Escalate come only from the mock: demo/demo_rebalance_with_mock_agent.sh.
 #
 # Deploy first:
 #   USE_AI_DECISION_SERVICE=true deploy/scripts/deploy_full_stack_with_helm.sh
