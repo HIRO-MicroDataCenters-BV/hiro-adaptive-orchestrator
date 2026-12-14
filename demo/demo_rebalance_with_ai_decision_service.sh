@@ -4,8 +4,8 @@
 # Rebalance scenarios against the real AI Decision Service. It can't be steered like the mock: it decides
 # from facts, so each scenario creates the real condition, then checks what the service and the operator did.
 #
-# Today the service answers only Move (off a down node) or NoOp. AdjustReplicas, AdjustResources, Reject,
-# Defer and an AI-chosen Escalate still need demo/demo_rebalance_with_mock_agent.sh.
+# The service's rules answer only Move (off a down node) or NoOp; AdjustResources comes from a rebalance model (Kev),
+# shown by oom. AdjustReplicas, Reject, Defer and an AI-chosen Escalate still need demo/demo_rebalance_with_mock_agent.sh.
 #
 # Deploy first:
 #   USE_AI_DECISION_SERVICE=true deploy/scripts/deploy_full_stack_with_helm.sh
@@ -26,7 +26,6 @@
 #   APP_NAMESPACE          demo app namespace              (default: default)
 #   AI_DEPLOYMENT          AI Decision Service deployment  (default: ai-decision-service)
 #   OPERATOR_DEPLOYMENT    operator deployment             (default: auto-detected)
-#   APP_SELECTOR           the app's pod label             (default: app=nginx-2)
 #   DEMO_COOLDOWN_SECONDS  cooldown while a scenario waits (default: 20)
 #   NODE_FAILURE_REPLICAS  replicas in node-failure        (default: 3)
 #   NODE_DOWN_CMD          stops a node; %s is its name    (default: docker exec %s systemctl stop kubelet)
@@ -39,7 +38,7 @@ source "$SCRIPT_DIR/lib/demo_common.sh"
 
 AI_DEPLOYMENT=${AI_DEPLOYMENT:-ai-decision-service}
 OPERATOR_DEPLOYMENT=${OPERATOR_DEPLOYMENT:-}
-APP_SELECTOR=${APP_SELECTOR:-app=nginx-2}
+APP_SELECTOR=app=nginx-2 # matches PROFILE in demo_common.sh, until a scenario's use_profile switches both
 DEMO_COOLDOWN_SECONDS=${DEMO_COOLDOWN_SECONDS:-20}
 NODE_FAILURE_REPLICAS=${NODE_FAILURE_REPLICAS:-3}
 NODE_DOWN_CMD=${NODE_DOWN_CMD:-docker exec %s systemctl stop kubelet}
@@ -51,23 +50,29 @@ DEMO_PDB=hiro-demo-pdb
 DEMO_HPA=hiro-demo-hpa
 DEMO_VPA=hiro-demo-vpa
 CORDONED_LABEL=hiro-demo-cordoned
+# Energy scenarios use profile 2, whose EAO waits for an energy slot; the rest use profile 1, whose EAO always says DeployImmediately.
+ENERGY_PROFILE="orchestrationprofile-2 nginx-deployment-2 app=nginx-2 eaoprofile-optional \
+  config/samples/orchestrationprofile_2.yaml config/samples/nginx_deployment_2.yaml"
+DEFAULT_PROFILE="orchestrationprofile-1 nginx-deployment-1 app=nginx-1 eaoprofile-critical \
+  config/samples/orchestrationprofile_1.yaml config/samples/nginx_deployment_1.yaml"
 
-# name|what it shows|what to watch (Status = the profile's status, Pods, AI = the service's answers).
+# name|what it shows|what to watch (Status = the profile's status, Pods, AI = the service's answers)|energy, to run on ENERGY_PROFILE.
 # A new scenario is one line here plus a scenario_<name> function.
 SCENARIOS=(
-  "healthy|Healthy cluster: the service answers NoOp|Status: a PeriodicReview NoOp for nginx-deployment-2, by model. AI: Kev's NoOp."
+  "healthy|Healthy cluster: the service answers NoOp|Status: a PeriodicReview NoOp for nginx-deployment-1, by model. AI: Kev's NoOp."
   "placement|Packed, Balanced and Spread scoring for a new pod|AI: one placement answer per strategy with its best node, by model. Pods: the new pod lands there."
-  "energy-hold|Window closed: NoOp lists the hold, and a new pod waits behind the gate|Status: EnergyThreshold NoOp naming the hold. Pods: the new pod stays Pending, the others keep running."
-  "retry|A pod the gate held is retried once the window opens|Pods: the held pod is deleted when the window opens, and its replacement runs. Status: RetryPendingSchedule."
+  "energy-hold|Window closed: NoOp lists the hold, and a new pod waits behind the gate|Status: EnergyThreshold NoOp naming the hold. Pods: the new pod stays Pending, the others keep running.|energy"
+  "retry|A pod the gate held is retried once the window opens|Pods: the held pod is deleted when the window opens, and its replacement runs. Status: RetryPendingSchedule.|energy"
   "stuck-pod|A pod stuck on resources is left alone, not deleted in a loop|Pods: a pod Pending for lack of cpu stays Pending. Status: no retry."
   "node-failure|Every pod moves off a down node, ignoring the cooldown|Pods: the pods leave the stopped node one by one. Status: one Move per pod, Enacted."
-  "node-failure-hold|Under a hold the Move is refused and the pod stays, until the window opens|Status: Move Rejected while the window is closed, then Enacted. Pods: the pod stays, then moves."
+  "node-failure-hold|Under a hold the Move is refused and the pod stays, until the window opens|Status: Move Rejected while the window is closed, then Enacted. Pods: the pod stays, then moves.|energy"
   "node-failure-no-target|No healthy node to move to: NoOp, until a node is uncordoned|Status: NoOp, no healthy node, then Move Enacted after the uncordon. Pods: the pod moves at the end."
   "node-failure-pdb|A PDB blocks the eviction: Deferred, until the PDB is gone|Status: Move Deferred by the PDB, then Enacted once it is deleted. Pods: the pod moves at the end."
   "dry-run|Dry-run reports the Move but evicts nothing|Scenarios: the 'would move' report. Pods: nothing moves. Status: no Move."
   "gates|NoOp lists what the gates blocked (externally managed, PDB)|Status: a NoOp whose reason lists what the gates blocked."
   "escalate|AI service down: repeated failures pause the loop, then recovery|AI: no running pod. Status: Failed, then Escalated, then a NoOp after recovery."
   "autoscaler-hint|An undeclared HPA or VPA is flagged in the status|Scenarios: the UndeclaredAutoscaler flag turns on and off. No decision changes."
+  "oom|An out-of-memory kill: the model asks for a bigger memory request|Pods: RESTARTS turns 1, then a new pod with MEMORY 192Mi. Status: AdjustResources Enacted for nginx-deployment-1, by model. AI: AdjustResources memory 96Mi."
 )
 
 SELECTED=()
@@ -403,6 +408,9 @@ scale_app() {
 
 # ─── Changing the profile ──────────────────────────────────────────────────
 
+# use_profile <profile> <app> <pod selector> <EAO> <profile manifest> <app manifest>: the profile a scenario runs on.
+use_profile() { PROFILE=$1 APP=$2 APP_SELECTOR=$3 EAO=$4 PROFILE_MANIFEST=$5 APP_MANIFEST=$6; }
+
 save_profile_spec() {
   [ -z "$ORIG_REBALANCING" ] || return 0
   ORIG_REBALANCING=$(kubectl get orchestrationprofile "$PROFILE" -o jsonpath='{.spec.rebalancing}')
@@ -418,14 +426,6 @@ set_strategy() {
   save_profile_spec
   run kubectl patch orchestrationprofile "$PROFILE" --type=merge \
     -p "{\"spec\":{\"placement\":{\"strategy\":\"$1\"}}}" >/dev/null
-}
-
-# For scenarios that don't test the gate: the real EAO controller's writes then can't refuse a Move, hold a pod or fire EnergyThreshold.
-disable_energy_awareness() {
-  save_profile_spec
-  echo "  Energy awareness: off"
-  run kubectl patch orchestrationprofile "$PROFILE" --type=merge \
-    -p '{"spec":{"placement":{"awareness":{"energy":false}}}}' >/dev/null
 }
 
 restore_profile_spec() {
@@ -712,11 +712,16 @@ recover_killed_run() {
     run kubectl scale deployment "$AI_DEPLOYMENT" -n "$NAMESPACE" --replicas=1 >/dev/null
   fi
   open_energy_window || true
-  run kubectl apply -f "$SCRIPT_DIR/../config/samples/orchestrationprofile_2.yaml" >/dev/null
-  run kubectl apply -n "$APP_NAMESPACE" -f "$SCRIPT_DIR/../config/samples/nginx_deployment_2.yaml" >/dev/null
-  await_app_rollout
-  clear_escalation || true
-  clear_cooldown || true
+  local profile
+  for profile in "$DEFAULT_PROFILE" "$ENERGY_PROFILE"; do
+    # shellcheck disable=SC2086
+    use_profile $profile
+    run kubectl apply -f "$SCRIPT_DIR/../$PROFILE_MANIFEST" >/dev/null
+    run kubectl apply -n "$APP_NAMESPACE" -f "$SCRIPT_DIR/../$APP_MANIFEST" >/dev/null
+    await_app_rollout
+    clear_escalation || true
+    clear_cooldown || true
+  done
   echo "  Done. The real EAO controller sets $EAO's status again on its own schedule."
 }
 
@@ -724,9 +729,7 @@ recover_killed_run() {
 
 scenario_healthy() {
   narrate "Nothing is wrong, so the service should answer NoOp: from its rules, or the model when one is set."
-  pause
-  disable_energy_awareness
-  KEEP_COOLDOWN_CLEAR=true
+  pause  KEEP_COOLDOWN_CLEAR=true
   expect_entry "A healthy cluster gets NoOp from the periodic review" 60 NoOp NoOp NoChange PeriodicReview || return 0
   expect_rebalance_decider "NoOp" "$(entry_field "$FOUND_ENTRY" 6)"
   show_ai_decision rebalance
@@ -736,9 +739,7 @@ scenario_placement() {
   local strategy before uid provider
   provider=$(placement_model_provider)
   narrate "Each strategy scores a new pod. The service logs its answer under the pod's UID. Placement model: ${provider:-off}."
-  pause
-  disable_energy_awareness
-  capture_original_replicas
+  pause  capture_original_replicas
   for strategy in Packed Balanced Spread; do
     step "Strategy: $strategy"
     set_strategy "$strategy"
@@ -820,7 +821,6 @@ scenario_retry() {
 scenario_stuck_pod() {
   narrate "A pod that can't fit is not the gate's doing, so it must be left alone even with the window open."
   pause
-  want_window open
   capture_original_resources
   run kubectl set resources deployment "$APP" -n "$APP_NAMESPACE" -c="$APP_CONTAINER_NAME" \
     --requests=cpu=1000 --limits=cpu=1000 >/dev/null
@@ -853,9 +853,7 @@ scenario_node_failure() {
   local expected moved decided_by onto_failed
   narrate "NodeFailure goes first: every pod moves off the down node, one per cycle, ignoring the shared cooldown."
   pause
-  patch_rebalancing '{"cooldownSeconds":300}'
-  disable_energy_awareness
-  prepare_failure_node "$NODE_FAILURE_REPLICAS" || return 0
+  patch_rebalancing '{"cooldownSeconds":300}'  prepare_failure_node "$NODE_FAILURE_REPLICAS" || return 0
   expected=$(pods_on_node "$FAILED_NODE" | wc -l | tr -d ' ')
   clear_cooldown
   if ! wait_until 60 "a normal cycle to arm the 300s cooldown" cooldown_armed; then
@@ -910,9 +908,7 @@ scenario_node_failure_hold() {
 scenario_node_failure_no_target() {
   narrate "With every other worker cordoned, no node can take the pod, so the service answers NoOp."
   pause
-  patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS}"
-  disable_energy_awareness
-  prepare_failure_node || return 0
+  patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS}"  prepare_failure_node || return 0
   cordon_other_workers "$FAILED_NODE"
   set_baseline
   node_down "$FAILED_NODE" || return 0
@@ -926,9 +922,7 @@ scenario_node_failure_no_target() {
 scenario_node_failure_pdb() {
   narrate "Leaving a down node skips the service's PDB gate, but the eviction API still enforces the PDB."
   pause
-  patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS,\"escalationThreshold\":10}"
-  disable_energy_awareness
-  prepare_failure_node || return 0
+  patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS,\"escalationThreshold\":10}"  prepare_failure_node || return 0
   create_pdb
   set_baseline
   node_down "$FAILED_NODE" || return 0
@@ -949,9 +943,7 @@ dry_run_reported() {
 scenario_dry_run() {
   narrate "Dry-run goes through the same decision and reports the Move, but nothing is evicted."
   pause
-  patch_rebalancing "{\"dryRun\":true,\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS}"
-  disable_energy_awareness
-  prepare_failure_node || return 0
+  patch_rebalancing "{\"dryRun\":true,\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS}"  prepare_failure_node || return 0
   set_baseline
   node_down "$FAILED_NODE" || return 0
   KEEP_COOLDOWN_CLEAR=true
@@ -968,9 +960,7 @@ scenario_dry_run() {
 scenario_gates() {
   local message
   narrate "With no rule to apply, the NoOp says what the gates blocked."
-  pause
-  disable_energy_awareness
-  patch_rebalancing '{"replicasExternallyManaged":true,"resourcesExternallyManaged":true}'
+  pause  patch_rebalancing '{"replicasExternallyManaged":true,"resourcesExternallyManaged":true}'
   create_pdb
   set_baseline
   KEEP_COOLDOWN_CLEAR=true
@@ -984,9 +974,7 @@ scenario_gates() {
 scenario_escalate() {
   local at
   narrate "The service is down, so cycles fail. Reaching the threshold pauses the loop until a human clears it."
-  pause
-  disable_energy_awareness
-  clear_escalation
+  pause  clear_escalation
   patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS,\"escalationThreshold\":2}"
   scale_ai_service_down
   set_baseline
@@ -1047,6 +1035,38 @@ scenario_autoscaler_hint() {
   expect_hint "An active undeclared VPA is flagged" True
   run kubectl delete vpa "$DEMO_VPA" -n "$APP_NAMESPACE" --ignore-not-found >/dev/null
   expect_hint "Removing the VPA clears the flag" False
+}
+
+oom_killed() {
+  case "$(kubectl get pod "$1" -n "$APP_NAMESPACE" -o jsonpath='{.status.containerStatuses[*].lastState.terminated.reason}' 2>/dev/null || true)" in
+    *OOMKilled*) return 0 ;;
+  esac
+  return 1
+}
+
+scenario_oom() {
+  local pod provider
+  provider=$(rebalance_model_provider)
+  narrate "Memory fills past the pod's limit, so it is killed and restarts. Only a model answers AdjustResources: it should ask for more memory."
+  pause
+  if [ -z "$provider" ]; then
+    skip "needs a rebalance model: the service's rules never answer AdjustResources"
+    return 0
+  fi
+  capture_original_resources
+  pod=$(live_app_pods | awk -F'|' 'NR==1 {print $1}')
+  # tail keeps all of /dev/zero while it looks for a newline, so memory grows until the limit kills the container.
+  run kubectl exec "$pod" -n "$APP_NAMESPACE" -- tail /dev/zero >/dev/null || true
+  if ! wait_until 60 "$pod to be OOM-killed" oom_killed "$pod"; then
+    fail "$pod wasn't OOM-killed"
+    return 0
+  fi
+  pass "$pod was OOM-killed and restarted"
+  KEEP_COOLDOWN_CLEAR=true
+  expect_entry "The $provider model asks for more memory" 180 AdjustResources Enacted Resized "" || return 0
+  KEEP_COOLDOWN_CLEAR=false
+  show_ai_decision rebalance
+  wait_until 90 "the pod with more memory to run" app_rollout_done || true
 }
 
 # ─── Selecting and running ─────────────────────────────────────────────────
@@ -1183,16 +1203,21 @@ preflight() {
   provider=$(rebalance_model_provider)
   echo "  Rebalance model: ${provider:-off (the rules decide)}"
 
-  kubectl get orchestrationprofile "$PROFILE" >/dev/null 2>&1 || die "Profile $PROFILE not found. Run: kubectl apply -k config/samples/"
-  kubectl get deployment "$APP" -n "$APP_NAMESPACE" >/dev/null 2>&1 || die "$APP not found. Run: kubectl apply -k config/samples/"
-  kubectl get energyawareorchestration "$EAO" -n "$APP_NAMESPACE" >/dev/null 2>&1 || die "EAO $EAO not found in $APP_NAMESPACE."
+  local profile
+  for profile in "$DEFAULT_PROFILE" "$ENERGY_PROFILE"; do
+    # shellcheck disable=SC2086
+    use_profile $profile
+    kubectl get orchestrationprofile "$PROFILE" >/dev/null 2>&1 || die "Profile $PROFILE not found. Run: kubectl apply -k config/samples/"
+    kubectl get deployment "$APP" -n "$APP_NAMESPACE" >/dev/null 2>&1 || die "$APP not found. Run: kubectl apply -k config/samples/"
+    kubectl get energyawareorchestration "$EAO" -n "$APP_NAMESPACE" >/dev/null 2>&1 || die "EAO $EAO not found in $APP_NAMESPACE."
 
-  for trigger in energyThreshold nodeFailure periodicReview; do
-    [ "$(kubectl get orchestrationprofile "$PROFILE" -o jsonpath="{.spec.rebalancing.triggerConditions.$trigger}")" = "true" ] \
-      || die "$PROFILE must set triggerConditions.$trigger: true. Run: kubectl apply -k config/samples/"
+    for trigger in energyThreshold nodeFailure periodicReview; do
+      [ "$(kubectl get orchestrationprofile "$PROFILE" -o jsonpath="{.spec.rebalancing.triggerConditions.$trigger}")" = "true" ] \
+        || die "$PROFILE must set triggerConditions.$trigger: true. Run: kubectl apply -k config/samples/"
+    done
+    [ "$(kubectl get orchestrationprofile "$PROFILE" -o jsonpath='{.spec.placement.awareness.energy}')" = "true" ] \
+      || die "$PROFILE must set placement.awareness.energy: true. Run: kubectl apply -k config/samples/"
   done
-  [ "$(kubectl get orchestrationprofile "$PROFILE" -o jsonpath='{.spec.placement.awareness.energy}')" = "true" ] \
-    || die "$PROFILE must set placement.awareness.energy: true. A killed run can leave it off: run $0 cleanup."
 
   age=$(kubectl logs "deployment/$OPERATOR_DEPLOYMENT" -n "$NAMESPACE" -c manager 2>/dev/null \
     | grep -m1 'rebalance engine configured' | grep -o '"minPendingPodAge": "[^"]*"' || true)
@@ -1204,8 +1229,11 @@ preflight() {
 }
 
 run_scenario() {
-  local name=$1
+  local name=$1 profile=$DEFAULT_PROFILE
   CURRENT_SCENARIO=$name
+  if [ "$(scenario_field "$name" 4)" = energy ]; then profile=$ENERGY_PROFILE; fi
+  # shellcheck disable=SC2086
+  use_profile $profile
   step "Scenario: $name — $(scenario_field "$name" 2)"
   printf '\033[1mWatch:\033[0m %s\n' "$(scenario_field "$name" 3)"
   ensure_not_escalated || true

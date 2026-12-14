@@ -62,4 +62,4 @@ deploy/helm/*/charts/
 .kind-kubeconfig-*.yaml
 
 # Demo recordings from demo/record_demo.sh.
-demo/recordings/
+demo/recordings/*.cast

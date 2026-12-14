@@ -108,6 +108,12 @@ open_energy_window() {
     -p "{\"status\":{\"lastUpdated\":\"${now}\",\"decision\":{\"action\":\"DeployImmediately\",\"reason\":\"demo: energy window open\",\"scheduledSlot\":null},\"energyMetrics\":{\"sufficient\":true}}}" >/dev/null
 }
 
+# Leaves an open window alone, so restoring an app whose EAO never holds patches nothing.
+open_energy_window_if_closed() {
+  [ "$(kubectl get energyawareorchestration "$EAO" -n "$APP_NAMESPACE" -o jsonpath='{.status.decision.action}' 2>/dev/null)" = DeployImmediately ] \
+    || open_energy_window
+}
+
 # ─── App replicas and resources ────────────────────────────────────────────
 
 # Lets a scale or rollout finish before the window goes back to EAO's real status, which may be closed.
@@ -122,10 +128,10 @@ capture_original_replicas() {
     -o jsonpath='{.spec.replicas}')
 }
 
-# Opens the window first, as scaling back up can create a pod that must pass the gate.
+# Opens a closed window first, as scaling back up can create a pod that must pass the gate.
 revert_replicas() {
   echo "  Restoring $APP to $APP_ORIGINAL_REPLICAS replica(s)"
-  open_energy_window
+  open_energy_window_if_closed
   run kubectl scale deployment "$APP" -n "$APP_NAMESPACE" --replicas="$APP_ORIGINAL_REPLICAS"
   await_app_rollout
 }
@@ -149,7 +155,7 @@ capture_original_resources() {
 # Patching the template rolls every pod, which also undoes any in-place resize.
 revert_resources() {
   echo "  Restoring $APP's container resources to their pre-demo values"
-  open_energy_window
+  open_energy_window_if_closed
   run kubectl set resources deployment "$APP" -n "$APP_NAMESPACE" \
     -c="$APP_CONTAINER_NAME" \
     --requests="cpu=$APP_ORIGINAL_CPU_REQUEST,memory=$APP_ORIGINAL_MEMORY_REQUEST" \
