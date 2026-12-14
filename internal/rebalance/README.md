@@ -1282,6 +1282,7 @@ demo/demo_rebalance_with_ai_decision_service.sh panes               # log comman
 demo/demo_rebalance_with_ai_decision_service.sh cleanup             # recover after a killed run
 ```
 
+- **Recording for a presentation:** [`demo/record_demo.sh`](../../demo/record_demo.sh) `healthy` runs a scenario beside the profile's status, the pods and the service's answers, in tmux, and saves it with asciinema. Its header has the usage.
 - **Node failures** stop the kubelet on a worker that hosts the app but no pod from the operator's namespace. Outside Kind, set `NODE_DOWN_CMD` and `NODE_UP_CMD`.
 - **Not covered:** the service answers only `Move` or `NoOp` today, so `AdjustReplicas`, `AdjustResources`, `Reject`, `Defer` and an AI-chosen `Escalate` need the mock script below.
 

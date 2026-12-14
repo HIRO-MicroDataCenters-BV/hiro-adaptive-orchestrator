@@ -52,21 +52,22 @@ DEMO_HPA=hiro-demo-hpa
 DEMO_VPA=hiro-demo-vpa
 CORDONED_LABEL=hiro-demo-cordoned
 
-# name|what it shows. A new scenario is one line here plus a scenario_<name> function.
+# name|what it shows|what to watch (Status = the profile's status, Pods, AI = the service's answers).
+# A new scenario is one line here plus a scenario_<name> function.
 SCENARIOS=(
-  "healthy|Healthy cluster: the service answers NoOp"
-  "placement|Packed, Balanced and Spread scoring for a new pod"
-  "energy-hold|Window closed: NoOp lists the hold, and a new pod waits behind the gate"
-  "retry|A pod the gate held is retried once the window opens"
-  "stuck-pod|A pod stuck on resources is left alone, not deleted in a loop"
-  "node-failure|Every pod moves off a down node, ignoring the cooldown"
-  "node-failure-hold|Under a hold the Move is refused and the pod stays, until the window opens"
-  "node-failure-no-target|No healthy node to move to: NoOp, until a node is uncordoned"
-  "node-failure-pdb|A PDB blocks the eviction: Deferred, until the PDB is gone"
-  "dry-run|Dry-run reports the Move but evicts nothing"
-  "gates|NoOp lists what the gates blocked (externally managed, PDB)"
-  "escalate|AI service down: repeated failures pause the loop, then recovery"
-  "autoscaler-hint|An undeclared HPA or VPA is flagged in the status"
+  "healthy|Healthy cluster: the service answers NoOp|Status: a PeriodicReview NoOp for nginx-deployment-2, by model. AI: Kev's NoOp."
+  "placement|Packed, Balanced and Spread scoring for a new pod|AI: one placement answer per strategy with its best node, by model. Pods: the new pod lands there."
+  "energy-hold|Window closed: NoOp lists the hold, and a new pod waits behind the gate|Status: EnergyThreshold NoOp naming the hold. Pods: the new pod stays Pending, the others keep running."
+  "retry|A pod the gate held is retried once the window opens|Pods: the held pod is deleted when the window opens, and its replacement runs. Status: RetryPendingSchedule."
+  "stuck-pod|A pod stuck on resources is left alone, not deleted in a loop|Pods: a pod Pending for lack of cpu stays Pending. Status: no retry."
+  "node-failure|Every pod moves off a down node, ignoring the cooldown|Pods: the pods leave the stopped node one by one. Status: one Move per pod, Enacted."
+  "node-failure-hold|Under a hold the Move is refused and the pod stays, until the window opens|Status: Move Rejected while the window is closed, then Enacted. Pods: the pod stays, then moves."
+  "node-failure-no-target|No healthy node to move to: NoOp, until a node is uncordoned|Status: NoOp, no healthy node, then Move Enacted after the uncordon. Pods: the pod moves at the end."
+  "node-failure-pdb|A PDB blocks the eviction: Deferred, until the PDB is gone|Status: Move Deferred by the PDB, then Enacted once it is deleted. Pods: the pod moves at the end."
+  "dry-run|Dry-run reports the Move but evicts nothing|Scenarios: the 'would move' report. Pods: nothing moves. Status: no Move."
+  "gates|NoOp lists what the gates blocked (externally managed, PDB)|Status: a NoOp whose reason lists what the gates blocked."
+  "escalate|AI service down: repeated failures pause the loop, then recovery|AI: no running pod. Status: Failed, then Escalated, then a NoOp after recovery."
+  "autoscaler-hint|An undeclared HPA or VPA is flagged in the status|Scenarios: the UndeclaredAutoscaler flag turns on and off. No decision changes."
 )
 
 SELECTED=()
@@ -1053,7 +1054,7 @@ scenario_autoscaler_hint() {
 list_scenarios() {
   local i=1 scenario
   for scenario in "${SCENARIOS[@]}"; do
-    printf '  %2d) %-24s %s\n' "$i" "${scenario%%|*}" "${scenario#*|}"
+    printf '  %2d) %-24s %s\n' "$i" "${scenario%%|*}" "$(echo "$scenario" | cut -d'|' -f2)"
     i=$((i + 1))
   done
 }
@@ -1065,11 +1066,12 @@ usage() {
   list_scenarios
 }
 
-scenario_description() {
+# scenario_field <name> <field>: 2 is what it shows, 3 is what to watch.
+scenario_field() {
   local scenario
   for scenario in "${SCENARIOS[@]}"; do
     if [ "${scenario%%|*}" = "$1" ]; then
-      echo "${scenario#*|}"
+      echo "$scenario" | cut -d'|' -f"$2"
       return 0
     fi
   done
@@ -1204,7 +1206,8 @@ preflight() {
 run_scenario() {
   local name=$1
   CURRENT_SCENARIO=$name
-  step "Scenario: $name — $(scenario_description "$name")"
+  step "Scenario: $name — $(scenario_field "$name" 2)"
+  printf '\033[1mWatch:\033[0m %s\n' "$(scenario_field "$name" 3)"
   ensure_not_escalated || true
   wait_until 60 "$PROFILE to be Watching" profile_is_watching || true
   set_baseline

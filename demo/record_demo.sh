@@ -1,0 +1,145 @@
+#!/bin/bash
+# demo/record_demo.sh
+#
+# Records rebalance scenarios for a presentation: four tmux panes, saved by asciinema.
+#
+#   Scenarios: what runs              │ OrchestrationProfile status: each decision
+#   ──────────────────────────────────┼──────────────────────────────────────────────
+#   Pods: where they run, their size  │ AI Decision Service answers, from its log
+#
+# The scenarios come from demo_rebalance_with_ai_decision_service.sh, run with --auto in the top-left pane.
+# Needs: brew install tmux asciinema
+#
+# Usage:
+#   demo/record_demo.sh healthy                       # record → demo/recordings/healthy.cast
+#   demo/record_demo.sh live healthy                  # the same screen, nothing saved
+#   demo/record_demo.sh status | pods | decisions     # one pane on its own
+#   asciinema play -i 2 demo/recordings/healthy.cast  # play back: waits cut to 2s, space pauses
+#
+# Config (environment):
+#   PROFILES       profiles the status pane shows   (default: orchestrationprofile-1 orchestrationprofile-2)
+#   POD_SELECTOR   pods the pods pane shows         (default: app in (nginx-1,nginx-2))
+#   AI_DEPLOYMENT  AI Decision Service deployment   (default: ai-decision-service)
+#   LEAD_SECONDS   wait before the scenarios        (default: 3)
+#   HOLD_SECONDS   wait after them, to show the end (default: 15)
+
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$SCRIPT_DIR/lib/demo_common.sh" # NAMESPACE, APP_NAMESPACE
+
+SELF=$0 # as typed, so a recording never shows your home directory
+DEMO="$(dirname "$0")/demo_rebalance_with_ai_decision_service.sh"
+SESSION=hiro-demo
+PROFILES=${PROFILES:-orchestrationprofile-1 orchestrationprofile-2}
+POD_SELECTOR=${POD_SELECTOR:-app in (nginx-1,nginx-2)}
+AI_DEPLOYMENT=${AI_DEPLOYMENT:-ai-decision-service}
+LEAD_SECONDS=${LEAD_SECONDS:-3}
+HOLD_SECONDS=${HOLD_SECONDS:-15}
+
+# The pane's width, so long lines wrap at a space, at any terminal size.
+pane_width() {
+  local width
+  width=$( (stty size </dev/tty) 2>/dev/null | awk '{print $2}')
+  echo "${width:-200}"
+}
+
+# Colors who decided and how it ended, and the commands; nothing is faint, so it reads on any theme.
+colorize() {
+  sed -l -E $'s/(model|Enacted)/\e[32m&\e[0m/g; s/(fallback|Deferred|Rejected)/\e[33m&\e[0m/g; s/rules/\e[34m&\e[0m/g; s/(Failed|Escalated|no running pod)/\e[31m&\e[0m/g; s/^\\$ .*/\e[36m&\e[0m/'
+}
+
+# Redraws a pane every 3 seconds; the output is built first, so the screen is blank only for a moment.
+every_3s() {
+  local frame
+  while true; do
+    frame=$("$@" 2>&1 | fold -s -w "$(pane_width)" | colorize || true)
+    printf '\033[H\033[2J%s\n' "$frame"
+    sleep 3
+  done
+}
+
+# Per profile: its state, then its newest decisions (trigger, decision, who decided, outcome, why).
+status_pane() {
+  local profile
+  echo "OrchestrationProfile status   $(date -u +%T) UTC"
+  for profile in $PROFILES; do
+    echo
+    echo "\$ kubectl get orchestrationprofile $profile   (.status.rebalancingStatus)"
+    kubectl get orchestrationprofile "$profile" \
+      -o jsonpath='app {.spec.applicationRef.name}   state {.status.rebalancingStatus.state}{"\n"}'
+    {
+      printf 'AT\tTRIGGER\tDECISION\tBY\tOUTCOME\tTIMES\tWHY\n'
+      kubectl get orchestrationprofile "$profile" -o jsonpath='{range .status.rebalancingStatus.history[*]}{.at}{"\t"}{.trigger}{"\t"}{.action}{"\t"}{.decidedBy}{"\t"}{.outcome}{"\t"}{.count}{"\t"}{.message}{"\n"}{end}' | head -4
+    } | sed -E 's/[0-9-]{10}T([0-9:]{8})Z/\1/g' \
+      | awk -F'\t' -v OFS='\t' '{ for (i = 1; i <= NF; i++) if ($i == "") $i = "-"; print }' | column -t -s $'\t'
+  done
+}
+
+pods_pane() {
+  echo "Pods   $(date -u +%T) UTC"
+  echo
+  echo "\$ kubectl get pods -n $APP_NAMESPACE -l '$POD_SELECTOR' -o custom-columns=..."
+  kubectl get pods -n "$APP_NAMESPACE" -l "$POD_SELECTOR" -o custom-columns='POD:.metadata.name,STATUS:.status.phase,NODE:.spec.nodeName,CPU:.spec.containers[0].resources.requests.cpu,MEMORY:.spec.containers[0].resources.limits.memory,RESTARTS:.status.containerStatuses[0].restartCount'
+}
+
+# One line per answer. When the service goes down the log stops: say so, then follow the new pod.
+decisions_pane() {
+  local width since=--since=10m
+  width=$(pane_width)
+  echo "AI Decision Service answers (UTC)"
+  echo "\$ kubectl logs -f deployment/$AI_DEPLOYMENT -n $NAMESPACE | grep 'Decision made'" | colorize
+  echo
+  while true; do
+    kubectl logs -f "deployment/$AI_DEPLOYMENT" -n "$NAMESPACE" "$since" 2>/dev/null \
+      | grep --line-buffered '"msg":"Decision made"' \
+      | jq -r --unbuffered '
+          .response as $r
+          | (if $r.nodeScores then "best node " + ($r.nodeScores | max_by(.score) | .nodeName)
+             else $r.action
+               + (if $r.targetNode then " \($r.podName) to \($r.targetNode)" else "" end)
+               + (if $r.targetReplicas then " to \($r.targetReplicas) pods" else "" end)
+               + (if $r.targetCpu then " cpu \($r.targetCpu)" else "" end)
+               + (if $r.targetMemory then " memory \($r.targetMemory)" else "" end)
+             end) as $what
+          | "\(.time[11:19]) \(.flow) by \(.decidedBy): \($what). \($r.reason // "")"' \
+      | colorize | fold -s -w "$width" || true
+    echo "$(date -u +%T) AI Decision Service: no running pod" | colorize
+    until kubectl logs "deployment/$AI_DEPLOYMENT" -n "$NAMESPACE" --tail=0 >/dev/null 2>&1; do sleep 3; done
+    since=--tail=0
+  done
+}
+
+# Opens the four panes; the top-left one runs the scenarios, then the window closes, which ends a recording.
+open_panes() {
+  local runner right
+  command -v tmux >/dev/null || { echo "tmux not found. Install it: brew install tmux" >&2; exit 1; }
+  tmux kill-session -t "$SESSION" 2>/dev/null || true
+  runner=$(tmux new-session -d -s "$SESSION" -x "$(tput cols)" -y "$(tput lines)" -P -F '#{pane_id}' \
+    "sleep $LEAD_SECONDS; '$DEMO' --auto $*; sleep $HOLD_SECONDS; tmux kill-session -t $SESSION")
+  tmux set-option -w -t "$SESSION" pane-border-status top >/dev/null
+  tmux select-pane -t "$runner" -T "Scenarios: what runs"
+  right=$(tmux split-window -h -t "$runner" -P -F '#{pane_id}' "'$SELF' status")
+  tmux select-pane -t "$right" -T "OrchestrationProfile status: each decision"
+  tmux select-pane -t "$(tmux split-window -v -t "$right" -P -F '#{pane_id}' "'$SELF' decisions")" -T "AI Decision Service answers"
+  tmux select-pane -t "$(tmux split-window -v -t "$runner" -P -F '#{pane_id}' "'$SELF' pods")" -T "Pods"
+  env -u TMUX tmux attach -t "$SESSION"
+}
+
+record() {
+  local file
+  command -v asciinema >/dev/null || { echo "asciinema not found. Install it: brew install asciinema" >&2; exit 1; }
+  mkdir -p "$SCRIPT_DIR/recordings"
+  file="$SCRIPT_DIR/recordings/$(IFS=-; echo "$*").cast"
+  asciinema rec --overwrite -c "'$SELF' live $*" "$file"
+  echo "Saved $file. Play it: asciinema play -i 2 $file"
+}
+
+case "${1:-}" in
+  status) every_3s status_pane ;;
+  pods) every_3s pods_pane ;;
+  decisions) decisions_pane ;;
+  live) shift; open_panes "$@" ;;
+  "" | -h | --help | help) sed -n '2,24p' "$0" ;;
+  *) record "$@" ;;
+esac

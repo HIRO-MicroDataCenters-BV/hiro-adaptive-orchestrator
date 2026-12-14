@@ -60,3 +60,6 @@ deploy/helm/*/charts/
 # Standalone kubeconfig written by deploy/scripts/deploy_full_stack_with_helm.sh for
 # its own Kind cluster.
 .kind-kubeconfig-*.yaml
+
+# Demo recordings from demo/record_demo.sh.
+demo/recordings/

@@ -45,7 +45,7 @@ pause() {
 # Echoes the command to stderr first, so `x=$(run kubectl get ...)` still works; DEMO_QUIET=true hides the echo.
 run() {
   if [ "${DEMO_QUIET:-false}" != true ]; then
-    printf '\033[2m$ %s\033[0m\n' "$*" >&2
+    printf '$ %s\n' "$*" >&2
   fi
   "$@"
 }
