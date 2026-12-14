@@ -279,7 +279,7 @@ func (kd *KevDecider) DecideRebalance(ctx context.Context, req placement.Decisio
 	assessment rebalance.Assessment) (placement.RebalanceDecisionResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, kd.cfg.Timeout) // one deadline for the whole review, not per pod
 	defer cancel()
-	if assessment.RulesAnswer(kd.scorerCfg).Action == orchestrationv1alpha1.RebalanceActionMove {
+	if assessment.PodOnDownNode() {
 		return placement.RebalanceDecisionResponse{}, ErrNothingToAsk // Kev has no question for a down node
 	}
 

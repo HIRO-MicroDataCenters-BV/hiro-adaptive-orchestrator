@@ -78,6 +78,12 @@ func (a Assessment) AnyChangeAllowed() bool {
 	return !a.gates.blocksEverything() || stranded
 }
 
+// PodOnDownNode reports whether one of the app's pods is on a down node; the rules answer it, target or not.
+func (a Assessment) PodOnDownNode() bool {
+	_, found := firstPodOnDownNode(a.req, a.classes)
+	return found
+}
+
 // evacuateDownNode moves one pod off a dead node to the scorer's best healthy candidate.
 func evacuateDownNode(req placement.DecisionRequest, classes map[string]nodeClass,
 	scorerCfg scorer.Config) (placement.RebalanceDecisionResponse, bool) {

@@ -307,17 +307,20 @@ func TestKevDecideRebalance(t *testing.T) {
 	cases := []struct {
 		name        string
 		firstReady  string // web-1's node's Ready condition
+		secondReady string // web-2's node's Ready condition
 		unscheduled bool   // both pods wait for a node, so there's nothing to ask about
 		reply       string
 		want        *placement.RebalanceDecisionResponse // only the fields compared; nil means an error is wanted
 		wantErr     error                                // the known error wanted; nil with want nil means Kev's own
 	}{
-		{"busy on every pod: the HPA count, 2 pods at 180% of 80% is 5", "True", false, busy,
+		{"busy on every pod: the HPA count, 2 pods at 180% of 80% is 5", "True", "True", false, busy,
 			&placement.RebalanceDecisionResponse{Action: scale, TargetReplicas: 5}, nil},
-		{"every answer no: no change", "True", false, allNo, &placement.RebalanceDecisionResponse{Action: noOp}, nil},
-		{"a pod on a down node: the rules decide, Kev isn't asked", "False", false, kevDown, nil, ErrNothingToAsk},
-		{"no pod scheduled: nothing to ask, the rules decide", "True", true, kevDown, nil, ErrNothingToAsk},
-		{"Kev down: an error, so the server falls back", "True", false, kevDown, nil, nil},
+		{"every answer no: no change", "True", "True", false, allNo, &placement.RebalanceDecisionResponse{Action: noOp}, nil},
+		{"a pod on a down node: the rules decide, Kev isn't asked", "False", "True", false, kevDown, nil, ErrNothingToAsk},
+		{"a pod on a down node and no healthy node: still the rules, Kev isn't asked", "False", "False", false, kevDown,
+			nil, ErrNothingToAsk},
+		{"no pod scheduled: nothing to ask, the rules decide", "True", "True", true, kevDown, nil, ErrNothingToAsk},
+		{"Kev down: an error, so the server falls back", "True", "True", false, kevDown, nil, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -331,7 +334,7 @@ func TestKevDecideRebalance(t *testing.T) {
 			}
 			req := placement.DecisionRequest{
 				RequestID: "test-decision",
-				NodeStats: []placement.NodeStat{node("sample-worker", c.firstReady), node("sample-worker2", "True")},
+				NodeStats: []placement.NodeStat{node("sample-worker", c.firstReady), node("sample-worker2", c.secondReady)},
 				RebalanceContext: &placement.RebalanceContext{
 					CurrentPlacements: []placement.PodPlacement{pod("web-1", web1Node), pod("web-2", web2Node)},
 					Workload: &placement.RebalanceWorkload{
