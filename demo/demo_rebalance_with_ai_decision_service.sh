@@ -749,7 +749,8 @@ recover_killed_run() {
 
 scenario_healthy() {
   narrate "Nothing is wrong, so the service should answer NoOp: from its rules, or the model when one is set."
-  pause  KEEP_COOLDOWN_CLEAR=true
+  pause
+  KEEP_COOLDOWN_CLEAR=true
   expect_entry "A healthy cluster gets NoOp from the periodic review" 60 NoOp NoOp NoChange PeriodicReview || return 0
   expect_rebalance_decider "NoOp" "$(entry_field "$FOUND_ENTRY" 6)"
   show_ai_decision rebalance
@@ -759,7 +760,8 @@ scenario_placement() {
   local strategy before uid provider
   provider=$(placement_model_provider)
   narrate "Each strategy scores a new pod. The service logs its answer under the pod's UID. Placement model: ${provider:-off}."
-  pause  capture_original_replicas
+  pause
+  capture_original_replicas
   for strategy in Packed Balanced Spread; do
     step "Strategy: $strategy"
     set_strategy "$strategy"
@@ -873,7 +875,8 @@ scenario_node_failure() {
   local expected moved decided_by onto_failed
   narrate "NodeFailure goes first: every pod moves off the down node, one per cycle, ignoring the shared cooldown."
   pause
-  patch_rebalancing '{"cooldownSeconds":300}'  prepare_failure_node "$NODE_FAILURE_REPLICAS" || return 0
+  patch_rebalancing '{"cooldownSeconds":300}'
+  prepare_failure_node "$NODE_FAILURE_REPLICAS" || return 0
   expected=$(pods_on_node "$FAILED_NODE" | wc -l | tr -d ' ')
   clear_cooldown
   if ! wait_until 60 "a normal cycle to arm the 300s cooldown" cooldown_armed; then
@@ -928,7 +931,8 @@ scenario_node_failure_hold() {
 scenario_node_failure_no_target() {
   narrate "With every other worker cordoned, no node can take the pod, so the service answers NoOp."
   pause
-  patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS}"  prepare_failure_node || return 0
+  patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS}"
+  prepare_failure_node || return 0
   cordon_other_workers "$FAILED_NODE"
   set_baseline
   node_down "$FAILED_NODE" || return 0
@@ -942,7 +946,8 @@ scenario_node_failure_no_target() {
 scenario_node_failure_pdb() {
   narrate "Leaving a down node skips the service's PDB gate, but the eviction API still enforces the PDB."
   pause
-  patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS,\"escalationThreshold\":10}"  prepare_failure_node || return 0
+  patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS,\"escalationThreshold\":10}"
+  prepare_failure_node || return 0
   create_pdb
   set_baseline
   node_down "$FAILED_NODE" || return 0
@@ -963,7 +968,8 @@ dry_run_reported() {
 scenario_dry_run() {
   narrate "Dry-run goes through the same decision and reports the Move, but nothing is evicted."
   pause
-  patch_rebalancing "{\"dryRun\":true,\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS}"  prepare_failure_node || return 0
+  patch_rebalancing "{\"dryRun\":true,\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS}"
+  prepare_failure_node || return 0
   set_baseline
   node_down "$FAILED_NODE" || return 0
   KEEP_COOLDOWN_CLEAR=true
@@ -980,7 +986,8 @@ scenario_dry_run() {
 scenario_gates() {
   local message
   narrate "With no rule to apply, the NoOp says what the gates blocked."
-  pause  patch_rebalancing '{"replicasExternallyManaged":true,"resourcesExternallyManaged":true}'
+  pause
+  patch_rebalancing '{"replicasExternallyManaged":true,"resourcesExternallyManaged":true}'
   create_pdb
   set_baseline
   KEEP_COOLDOWN_CLEAR=true
@@ -994,7 +1001,8 @@ scenario_gates() {
 scenario_escalate() {
   local at
   narrate "The service is down, so cycles fail. Reaching the threshold pauses the loop until a human clears it."
-  pause  clear_escalation
+  pause
+  clear_escalation
   patch_rebalancing "{\"cooldownSeconds\":$DEMO_COOLDOWN_SECONDS,\"escalationThreshold\":2}"
   scale_ai_service_down
   set_baseline

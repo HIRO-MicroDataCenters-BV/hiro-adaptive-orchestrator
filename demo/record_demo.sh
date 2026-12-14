@@ -11,7 +11,7 @@
 # Needs: brew install tmux asciinema
 #
 # Usage:
-#   demo/record_demo.sh healthy                       # record → demo/recordings/healthy.cast
+#   demo/record_demo.sh healthy                       # record → demo/recordings/healthy.cast, or healthy_fail.cast
 #   demo/record_demo.sh live healthy                  # the same screen, nothing saved
 #   demo/record_demo.sh status | pods | decisions     # one pane on its own
 #   asciinema play -i 2 demo/recordings/healthy.cast  # play back: waits cut to 2s, space pauses
@@ -31,6 +31,7 @@ source "$SCRIPT_DIR/lib/demo_common.sh" # NAMESPACE, APP_NAMESPACE
 SELF=$0 # as typed, so a recording never shows your home directory
 DEMO="$(dirname "$0")/demo_rebalance_with_ai_decision_service.sh"
 SESSION=hiro-demo
+STATUS_FILE=${TMPDIR:-/tmp}/$SESSION.status # the scenarios' exit code, so record can name a failed recording
 PROFILES=${PROFILES:-orchestrationprofile-1 orchestrationprofile-2}
 POD_SELECTOR=${POD_SELECTOR:-app in (nginx-1,nginx-2)}
 AI_DEPLOYMENT=${AI_DEPLOYMENT:-ai-decision-service}
@@ -134,7 +135,7 @@ open_panes() {
     exit 1
   fi
   runner=$(tmux new-session -d -s "$SESSION" -x "$(tput cols)" -y "$(tput lines)" -P -F '#{pane_id}' \
-    "sleep $LEAD_SECONDS; '$DEMO' --auto $*; sleep $HOLD_SECONDS; tmux kill-session -t $SESSION")
+    "sleep $LEAD_SECONDS; '$DEMO' --auto $*; echo \$? > '$STATUS_FILE'; sleep $HOLD_SECONDS; tmux kill-session -t $SESSION")
   tmux set-option -w -t "$SESSION" pane-border-status top >/dev/null
   tmux select-pane -t "$runner" -T "Scenarios: what runs"
   right=$(tmux split-window -h -t "$runner" -P -F '#{pane_id}' "'$SELF' status")
@@ -149,7 +150,13 @@ record() {
   command -v asciinema >/dev/null || { echo "asciinema not found. Install it: brew install asciinema" >&2; exit 1; }
   mkdir -p "$SCRIPT_DIR/recordings"
   file="$SCRIPT_DIR/recordings/$(IFS=-; echo "$*").cast"
-  asciinema rec --overwrite -c "'$SELF' live $*" "$file"
+  rm -f "${file%.cast}_fail.cast" "$STATUS_FILE"
+  asciinema rec --overwrite -c "'$SELF' live $*" "$file" || true
+  # No exit code means the run was cut short, which counts as a failure too.
+  if [ "$(cat "$STATUS_FILE" 2>/dev/null)" != 0 ]; then
+    mv "$file" "${file%.cast}_fail.cast"
+    file=${file%.cast}_fail.cast
+  fi
   echo "Saved $file. Play it: asciinema play -i 2 $file"
 }
 
