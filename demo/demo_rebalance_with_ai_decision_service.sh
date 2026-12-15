@@ -296,11 +296,12 @@ wait_until() {
   shift 2
   printf '  Waiting up to %ss: %s ' "$timeout" "$what"
   while [ "$waited" -lt "$timeout" ]; do
-    reassert
+    # Check first: a reassert after the awaited decision would clear its cooldown and let one more review in.
     if "$@"; then
       printf 'done (%ss)\n' "$waited"
       return 0
     fi
+    reassert
     printf '.'
     sleep "$POLL_SECONDS"
     waited=$((waited + POLL_SECONDS))
