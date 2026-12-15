@@ -8,9 +8,9 @@
 # (templates/operator/configmap.yaml), so the two can never drift apart.
 #
 # HIROScore is registered at the preFilter, filter, preScore, and score extension points.
-# Default scoring plugins remain active (additive) so resource fit, topology
-# spread, etc. still gate candidate nodes — but HIROScore runs at weight=10,
-# outweighing any single default plugin 10:1 so the AI recommendation dominates.
+# Default scoring plugins remain active (additive), but HIROScore runs at
+# scheduler.plugin.weight (default 100), so a lead of even 1 point beats their
+# soft preferences and the AI recommendation decides.
 #
 # leaderElection: uses kube-system as the lease namespace, matching the
 # kube-scheduler convention. The lease name (hiro-scheduler) is distinct
@@ -47,7 +47,7 @@ data:
           score:
             enabled:
               - name: HIROScore
-                weight: 10    # HIROScore outweighs any single default plugin 10:1
+                weight: {{ .Values.scheduler.plugin.weight }}
         pluginConfig:
           - name: HIROScore
             args:

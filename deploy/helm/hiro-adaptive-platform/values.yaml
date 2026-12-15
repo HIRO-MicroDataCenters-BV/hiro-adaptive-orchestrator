@@ -182,6 +182,11 @@ scheduler:
       tag: ""
       pullPolicy: IfNotPresent
     replicas: 1
+    # HIROScore's weight against Kubernetes' default scoring plugins (weight 1–3 each). At 100, even a
+    # 1-point lead from the model or the scorer beats their soft preferences, such as spreading an app's
+    # pods over nodes, which would otherwise undo a Packed placement. Hard rules (required affinity,
+    # taints) still apply.
+    weight: 100
     imagePullSecrets: []
     resources:
       requests:

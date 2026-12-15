@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -70,6 +71,11 @@ func (m nodeScoreMap) Clone() fwk.StateData {
 	clone := make(nodeScoreMap, len(m))
 	maps.Copy(clone, m)
 	return clone
+}
+
+// frameworkScore turns an AI score into the framework's 0–100, rounded so 7.99 and 7.27 stay 8 and 7, not a tie.
+func frameworkScore(aiScore float64) int64 {
+	return max(fwk.MinNodeScore, min(fwk.MaxNodeScore, int64(math.Round(aiScore))))
 }
 
 // energyGateDecision holds the outcome of the PreFilter energy gate check.
@@ -225,7 +231,7 @@ func (h *HIROScore) PreScore(
 
 	scores := make(nodeScoreMap, len(resp.NodeScores))
 	for _, ns := range resp.NodeScores {
-		scores[ns.NodeName] = max(fwk.MinNodeScore, min(fwk.MaxNodeScore, int64(ns.Score)))
+		scores[ns.NodeName] = frameworkScore(ns.Score)
 	}
 	state.Write(cycleStateKey, scores)
 

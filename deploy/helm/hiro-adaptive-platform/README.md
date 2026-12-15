@@ -172,6 +172,7 @@ scheduler:
     schedulerName: hiro-scheduler
     image: { repository: ..., tag: "", pullPolicy: IfNotPresent }
     replicas: 1
+    weight: 100  # HIROScore against the default plugins (1–3 each): its lead decides
     imagePullSecrets: []
     resources: { ... }
     placementServer: { url: "", path: ..., filterPath: ..., timeoutSeconds: 8 }

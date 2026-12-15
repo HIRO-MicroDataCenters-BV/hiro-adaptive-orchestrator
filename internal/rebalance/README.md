@@ -1277,15 +1277,15 @@ There are two demo scripts, one per decision agent. Their shared helpers are in 
 demo/demo_rebalance_with_ai_decision_service.sh                     # numbered menu: 6, or 1 3 5, or all
 demo/demo_rebalance_with_ai_decision_service.sh retry node-failure  # by name
 demo/demo_rebalance_with_ai_decision_service.sh --auto all          # no pauses; exits non-zero on any FAIL
-demo/demo_rebalance_with_ai_decision_service.sh list                # the 14 scenarios
+demo/demo_rebalance_with_ai_decision_service.sh list                # the 15 scenarios
 demo/demo_rebalance_with_ai_decision_service.sh panes               # log commands to watch alongside
 demo/demo_rebalance_with_ai_decision_service.sh cleanup             # recover after a killed run
 ```
 
 - **Recording for a presentation:** [`demo/record_demo.sh`](../../demo/record_demo.sh) `healthy` runs a scenario beside the profile's status, the pods and the service's answers, in tmux, and saves it with asciinema. Its header has the usage.
 - **Node failures** stop the kubelet on a worker that hosts the app but no pod from the operator's namespace. Outside Kind, set `NODE_DOWN_CMD` and `NODE_UP_CMD`.
-- **Model answers:** the service's rules answer only `Move` or `NoOp`; `AdjustResources` comes from a rebalance model (Kev), shown by `oom`.
-- **Not covered:** `AdjustReplicas`, `Reject`, `Defer` and an AI-chosen `Escalate` need the mock script below.
+- **Model answers:** the service's rules answer only `Move` or `NoOp`; `AdjustResources` and `AdjustReplicas` come from a rebalance model (Kev), shown by `oom` and `idle`.
+- **Not covered:** `Reject`, `Defer` and an AI-chosen `Escalate` need the mock script below.
 
 ### With the mock agent
 

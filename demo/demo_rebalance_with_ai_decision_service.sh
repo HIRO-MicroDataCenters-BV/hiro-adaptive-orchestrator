@@ -20,8 +20,8 @@
 #   12  escalate                1        done   service down: Failed, Escalated, recovery
 #   13  autoscaler-hint         1        done   an HPA or VPA is flagged
 #   14  oom                     1        done   Kev: AdjustResources, more memory
-#   15  busy                    1        next   Kev: AdjustReplicas up, a CPU loop gets more pods
-#   16  idle                    1        next   Kev: AdjustReplicas down, 3 idle pods get fewer
+#   15  idle                    1        done   Kev: AdjustReplicas down, 3 idle pods get fewer
+#   16  busy                    1        next   Kev: AdjustReplicas up, a CPU loop gets more pods
 #   17  model-down              1        next   Kev stopped by hand: the rules answer (fallback)
 #   18  escalate, part 2        1        next   service down: a new pod still schedules
 # Later: cpu-peak (more cpu), balance (Kev spreads the app), busy-node (a move off a node above 90%).
@@ -93,6 +93,7 @@ SCENARIOS=(
   "escalate|AI service down: repeated failures pause the loop, then recovery|AI: no running pod. Status: Failed, then Escalated, then a NoOp after recovery."
   "autoscaler-hint|An undeclared HPA or VPA is flagged in the status|Scenarios: the UndeclaredAutoscaler flag turns on and off. No decision changes."
   "oom|An out-of-memory kill: the model asks for a bigger memory request|Pods: RESTARTS turns 1, then a new pod with MEMORY 192Mi. Status: AdjustResources Enacted for nginx-deployment-1, by model. AI: AdjustResources memory 96Mi."
+  "idle|Three idle pods: the model gives one up|Pods: 3 pods, then one goes away. Status: NoOp by model until every pod is 10m old, then AdjustReplicas Enacted, by model. AI: AdjustReplicas to 2 pods."
 )
 
 SELECTED=()
@@ -1095,6 +1096,24 @@ scenario_oom() {
   KEEP_COOLDOWN_CLEAR=false
   show_ai_decision rebalance
   wait_until 90 "the pod with more memory to run" app_rollout_done || true
+}
+
+scenario_idle() {
+  local provider
+  provider=$(rebalance_model_provider)
+  narrate "Three idle pods. Once every pod is older than the recent window, the model should give one up."
+  pause
+  if [ -z "$provider" ]; then
+    skip "needs a rebalance model: the service's rules never answer AdjustReplicas"
+    return 0
+  fi
+  scale_app 3
+  wait_until 120 "$APP to reach 3 replicas" app_rollout_done || true
+  KEEP_COOLDOWN_CLEAR=true
+  # The model votes only when every pod has a recent average, so this covers the chart's 10m window, a scrape and a review.
+  expect_entry "The $provider model gives up one idle pod" 900 AdjustReplicas Enacted Scaled "" || return 0
+  KEEP_COOLDOWN_CLEAR=false
+  show_ai_decision rebalance
 }
 
 # ─── Selecting and running ─────────────────────────────────────────────────

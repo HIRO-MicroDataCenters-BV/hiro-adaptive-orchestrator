@@ -63,3 +63,5 @@ deploy/helm/*/charts/
 
 # Demo recordings from demo/record_demo.sh.
 demo/recordings/*.cast
+demo/recordings/*.mov
+demo/recordings/video/*.mov

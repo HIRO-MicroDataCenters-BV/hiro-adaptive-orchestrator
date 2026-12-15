@@ -8,13 +8,14 @@
 #   Pods: where they run, their size  │ AI Decision Service answers, from its log
 #
 # The scenarios come from demo_rebalance_with_ai_decision_service.sh, run with --auto in the top-left pane.
-# Needs: brew install tmux asciinema
+# Needs: brew install tmux asciinema; video films with macOS's own screencapture
 #
 # Usage:
 #   demo/record_demo.sh healthy                       # record → demo/recordings/healthy.cast, or healthy_fail.cast
 #   demo/record_demo.sh live healthy                  # the same screen, nothing saved
 #   demo/record_demo.sh status | pods | decisions     # one pane on its own
 #   asciinema play -i 2 demo/recordings/healthy.cast  # play back: waits cut to 2s, space pauses
+#   demo/record_demo.sh video healthy idle            # film each playback, full screen → $VIDEO_DIR/healthy.mov
 #
 # Config (environment):
 #   PROFILES       profiles the status pane shows   (default: orchestrationprofile-1 orchestrationprofile-2)
@@ -22,6 +23,7 @@
 #   AI_DEPLOYMENT  AI Decision Service deployment   (default: ai-decision-service)
 #   LEAD_SECONDS   wait before the scenarios        (default: 3)
 #   HOLD_SECONDS   wait after them, to show the end (default: 15)
+#   VIDEO_DIR      where video saves its files      (default: demo/recordings/video)
 
 set -euo pipefail
 
@@ -37,6 +39,7 @@ POD_SELECTOR=${POD_SELECTOR:-app in (nginx-1,nginx-2)}
 AI_DEPLOYMENT=${AI_DEPLOYMENT:-ai-decision-service}
 LEAD_SECONDS=${LEAD_SECONDS:-3}
 HOLD_SECONDS=${HOLD_SECONDS:-15}
+VIDEO_DIR=${VIDEO_DIR:-$SCRIPT_DIR/recordings/video}
 # Panes show only what happens after they open, so an earlier scenario's lines never mix in.
 START=$(date -u +%FT%TZ)
 
@@ -160,11 +163,57 @@ record() {
   echo "Saved $file. Play it: asciinema play -i 2 $file"
 }
 
+# playback_seconds <cast>: how long asciinema play -i 2 takes: the waits between events, each cut to 2s, added up.
+playback_seconds() {
+  jq -s '[.[1:][] | [.[0], 2] | min] | add | ceil' "$1"
+}
+
+# fits_terminal <cast>: fails, saying why, when this terminal is smaller than the one the recording was made at.
+fits_terminal() {
+  local cols rows height width
+  read -r cols rows < <(head -1 "$1" | jq -r '"\(.term.cols // .width) \(.term.rows // .height)"')
+  read -r height width < <( (stty size </dev/tty) 2>/dev/null || echo 0 0) # the terminal itself, whatever is redirected
+  if [ "$width" -lt "$cols" ] || [ "$height" -lt "$rows" ]; then
+    echo "$1 was recorded at ${cols}x${rows}, but this terminal is ${width}x${height}." \
+      "Go full screen, then press Cmd and minus until it fits." >&2
+    return 1
+  fi
+}
+
+# film_playback <cast> <out>: films the main screen while the recording plays; fails when no video was saved.
+film_playback() {
+  local seconds filming
+  seconds=$(($(playback_seconds "$1") + 4)) # 2s before the playback and 2s after it
+  rm -f "$2" # so an old video can't pass for a new one
+  clear
+  screencapture -x -v -V "$seconds" "$2" &
+  filming=$!
+  sleep 2 # the capture takes a moment to start
+  asciinema play -i 2 "$1"
+  wait "$filming" || true
+  [ -s "$2" ]
+}
+
+# video <names>: films each recording's playback into $VIDEO_DIR.
+video() {
+  local name cast
+  command -v screencapture >/dev/null || { echo "video needs macOS: it films with screencapture" >&2; exit 1; }
+  mkdir -p "$VIDEO_DIR"
+  for name in "$@"; do
+    cast="$SCRIPT_DIR/recordings/$name.cast"
+    [ -f "$cast" ] || { echo "No recording $cast. Make it: $SELF $name" >&2; exit 1; }
+    fits_terminal "$cast" || exit 1
+    film_playback "$cast" "$VIDEO_DIR/$name.mov" || { echo "No video was saved for $name" >&2; exit 1; }
+    echo "Saved $VIDEO_DIR/$name.mov"
+  done
+}
+
 case "${1:-}" in
   status) every_3s status_pane ;;
   pods) every_3s pods_pane ;;
   decisions) decisions_pane ;;
   live) shift; open_panes "$@" ;;
-  "" | -h | --help | help) sed -n '2,24p' "$0" ;;
+  video) shift; video "$@" ;;
+  "" | -h | --help | help) sed -n '2,/^$/p' "$0" ;;
   *) record "$@" ;;
 esac
