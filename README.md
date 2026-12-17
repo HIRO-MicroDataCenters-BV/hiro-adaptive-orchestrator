@@ -52,6 +52,7 @@ graph LR
 - [Project Structure](#project-structure)
 - [Upgrading Go, Kubernetes, or Kubebuilder Version](#upgrading-go-or-kubernetes-version)
 - [Contributing](#contributing)
+- [Docs](#docs)
 - [License](#license)
 
 ---
@@ -117,6 +118,7 @@ Then deploy with:
 
 ```bash
 DEPLOY_PROMETHEUS=true \
+DEPLOY_SAMPLES=true \
 AI_DECISION_SERVICE_MODEL_PROVIDER=kev \
 AI_DECISION_SERVICE_MODEL_BASE_URL=http://host.docker.internal:8009 \
 AI_DECISION_SERVICE_MODEL_PATH=/v1/systemone \
@@ -361,6 +363,33 @@ flowchart LR
 4. E2E tests are validated in CI via GitHub Actions against a Kind cluster.
 
 For detailed development guidelines, Kubebuilder CLI cheat sheet, API design conventions, and logging standards, see [AGENTS.md](./AGENTS.md).
+
+---
+
+<a id="docs"></a>
+
+## 📚 <u>Docs</u>
+
+| Doc | Read it when you… |
+|---|---|
+| [docs/deployment.md](docs/deployment.md) | Install HIRO any way other than the Quick Start, or need what a setting does |
+| [Helm chart](deploy/helm/hiro-adaptive-platform/README.md) | Install with Helm and need the chart's values |
+| [deploy/README.md](deploy/README.md) | Look for which deploy script does what |
+| [docs/architecture.md](docs/architecture.md) | Want to know how the parts fit together, or what a profile field means |
+| [docs/scheduling-flows.md](docs/scheduling-flows.md) | Debug placement and need the call path, function by function |
+| [Rebalance engine](internal/rebalance/README.md) | Want to know how rebalancing works: triggers, actions, settings, pausing |
+| [AI Decision Service](ai-decision-service/README.md) | Run or configure the service that decides placement and rebalance |
+| [docs/decision-models.md](docs/decision-models.md) | Turn a model on, switch it, or add a new one |
+| [docs/add-a-rule.md](docs/add-a-rule.md) | Add a gate, a placement strategy or a trigger |
+| [Kev placement](ai-decision-service/model/kev_model.md) | Change what Kev is asked when it places a pod |
+| [Kev rebalance](ai-decision-service/model/kev_rebalance.md) | Change what Kev is asked about each pod, and how its votes become one action |
+| [Model experiments](ai-decision-service/model/experiments/README.md) | Try new Kev wording on test cases before changing the adapter |
+| [docs/instrumentation.md](docs/instrumentation.md) | Set up metrics, traces and dashboards |
+| [Demo recordings](demo/recordings/README.md) | Record the demo, or want to know what each video shows |
+| [docs/project-structure.md](docs/project-structure.md) | Look for where some code lives |
+| [docs/release-process.md](docs/release-process.md) | Cut a release, or a release step in CI fails |
+| [docs/upgrading.md](docs/upgrading.md) | Upgrade Go, Kubernetes or Kubebuilder |
+| [AGENTS.md](AGENTS.md) | Change the API or a controller: Kubebuilder commands and conventions |
 
 ---
 
